@@ -1,12 +1,11 @@
 'use client'
 
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
   FaCircleCheck,
   FaCreditCard,
-  FaMoneyBill,
   FaPlus,
   FaHouse,
   FaBuilding,
@@ -14,41 +13,28 @@ import {
   FaLock,
   FaPen,
   FaTrashCan,
-  FaBolt,
-  FaTruckFast,
   FaLocationCrosshairs,
   FaMapLocationDot,
 } from 'react-icons/fa6'
 import { useStore } from '@/components/store-provider'
 import { useAuth } from '@/lib/auth-context'
 import { apiClient, formatINR } from '@/lib/apiClient'
-import type {
-  AddressResponseDTO,
-  DeliveryOptionDTO,
-  DeliveryOptionsResponseDTO,
-  DeliveryType,
-} from '@/lib/types'
+import type { AddressResponseDTO } from '@/lib/types'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog'
 
 export default function CheckoutPage() {
   const router = useRouter()
-  const { cart, fetchCart, showToast } = useStore()
+  const { cart, showToast } = useStore()
   const { isAuthenticated, loading: authLoading } = useAuth()
 
   const [addresses, setAddresses] = useState<AddressResponseDTO[]>([])
   const [selectedAddressId, setSelectedAddressId] = useState<string>('')
   const [showAddressModal, setShowAddressModal] = useState(false)
   const [editingAddressId, setEditingAddressId] = useState<string | null>(null)
-  const [paymentMethod, setPaymentMethod] = useState<'COD' | 'ONLINE'>('COD')
+  const [paymentMethod, setPaymentMethod] = useState<'ONLINE'>('ONLINE')
 
-  // Delivery options state
-  const [deliveryOptionsData, setDeliveryOptionsData] = useState<DeliveryOptionsResponseDTO | null>(null)
-  const [loadingDeliveryOptions, setLoadingDeliveryOptions] = useState(false)
-  const [deliveryOptionsError, setDeliveryOptionsError] = useState('')
-  const [selectedDeliveryType, setSelectedDeliveryType] = useState<DeliveryType | null>(null)
-
-  // Checkout flow state (1: Address, 2: Delivery Mode, 3: Payment)
-  const [currentStep, setCurrentStep] = useState<1 | 2 | 3>(1)
+  // Checkout flow state (1: Address, 2: Payment)
+  const [currentStep, setCurrentStep] = useState<1 | 2>(1)
 
   // New/edit address form state
   const [label, setLabel] = useState('Home')
@@ -117,75 +103,6 @@ export default function CheckoutPage() {
     cart?.items.reduce((acc, item) => acc + (item.subtotal || item.currentPrice * item.qty), 0) ||
     0
 
-  // Fetch delivery options whenever selected address or cart subtotal changes
-  useEffect(() => {
-    if (!isAuthenticated || !selectedAddressId) {
-      setDeliveryOptionsData(null)
-      setSelectedDeliveryType(null)
-      return
-    }
-
-    let cancelled = false
-    setLoadingDeliveryOptions(true)
-    setDeliveryOptionsError('')
-
-    apiClient
-      .getUserDeliveryOptions(selectedAddressId, subtotal > 0 ? subtotal : undefined)
-      .then((res) => {
-        if (cancelled) return
-        const data = res.data?.data
-        if (res.data?.success && data) {
-          setDeliveryOptionsData(data)
-          const availableOpts = data.options.filter((o) => o.available)
-          setSelectedDeliveryType((prev) => {
-            if (prev && availableOpts.some((o) => o.type === prev)) return prev
-            if (
-              data.recommendedType &&
-              availableOpts.some((o) => o.type === data.recommendedType)
-            ) {
-              return data.recommendedType
-            }
-            return availableOpts[0]?.type ?? null
-          })
-        } else {
-          setDeliveryOptionsData(null)
-          setSelectedDeliveryType(null)
-          setDeliveryOptionsError(res.data?.message || 'Could not load delivery options.')
-        }
-      })
-      .catch((err: any) => {
-        if (cancelled) return
-        setDeliveryOptionsData(null)
-        setSelectedDeliveryType(null)
-        setDeliveryOptionsError(
-          err.response?.data?.message || 'Unable to fetch delivery options for this address.'
-        )
-      })
-      .finally(() => {
-        if (!cancelled) setLoadingDeliveryOptions(false)
-      })
-
-    return () => {
-      cancelled = true
-    }
-  }, [isAuthenticated, selectedAddressId, subtotal])
-
-  const selectedDeliveryOption: DeliveryOptionDTO | null = useMemo(() => {
-    if (!deliveryOptionsData || !selectedDeliveryType) return null
-    return deliveryOptionsData.options.find((o) => o.type === selectedDeliveryType) || null
-  }, [deliveryOptionsData, selectedDeliveryType])
-
-  // Enforce prepaid when selected delivery mode does not support COD
-  useEffect(() => {
-    if (selectedDeliveryOption && !selectedDeliveryOption.codAvailable && paymentMethod === 'COD') {
-      setPaymentMethod('ONLINE')
-    }
-  }, [selectedDeliveryOption, paymentMethod])
-
-  const deliveryCharge = selectedDeliveryOption?.deliveryCharge ?? 0
-  const grandTotal = subtotal + deliveryCharge
-  const codAllowed = selectedDeliveryOption ? selectedDeliveryOption.codAvailable : true
-
   const handleUseCurrentLocation = () => {
     if (typeof navigator === 'undefined' || !navigator.geolocation) {
       showToast({ message: 'Geolocation is not supported by your browser', type: 'error' })
@@ -197,7 +114,7 @@ export default function CheckoutPage() {
         setLat(pos.coords.latitude)
         setLng(pos.coords.longitude)
         setLocatingGps(false)
-        showToast({ message: 'GPS coordinates pinned for Express Hyperlocal delivery', type: 'success' })
+        showToast({ message: 'GPS coordinates pinned for accurate delivery', type: 'success' })
       },
       () => {
         setLocatingGps(false)
@@ -309,47 +226,33 @@ export default function CheckoutPage() {
       setCurrentStep(1)
       return
     }
-    if (deliveryOptionsData && !selectedDeliveryType) {
-      showToast({ message: 'No delivery option is available for this address', type: 'error' })
-      setCurrentStep(2)
-      return
-    }
 
     setPlacingOrder(true)
     let redirectingToGateway = false
     try {
-      const isOnline = paymentMethod !== 'COD'
       const res = await apiClient.placeOrder({
         addressId: selectedAddressId,
-        paymentMethod: isOnline ? 'ONLINE' : 'COD',
-        deliveryType: selectedDeliveryType ?? undefined,
-        returnUrl: isOnline ? `${window.location.origin}/payment/callback` : undefined,
+        paymentMethod: 'ONLINE',
+        returnUrl: `${window.location.origin}/payment/callback`,
       })
       const order = res.data.data
 
-      if (isOnline) {
-        if (order?.id) {
-          sessionStorage.setItem('pendingPaymentOrderId', order.id)
-          sessionStorage.removeItem('lastOrderId')
-        }
-        if (order?.paymentUrl) {
-          redirectingToGateway = true
-          showToast({ message: 'Redirecting to Pine Labs secure payment...', type: 'info' })
-          window.location.href = order.paymentUrl
-          return
-        }
-        if (order?.id) {
-          router.push(`/orders/${order.id}/payment-status`)
-          return
-        }
-        showToast({ message: 'Payment link could not be generated. Please check your orders.', type: 'error' })
-        router.push('/account/orders')
+      if (order?.id) {
+        sessionStorage.setItem('pendingPaymentOrderId', order.id)
+        sessionStorage.removeItem('lastOrderId')
+      }
+      if (order?.paymentUrl) {
+        redirectingToGateway = true
+        showToast({ message: 'Redirecting to Pine Labs secure payment...', type: 'info' })
+        window.location.href = order.paymentUrl
         return
       }
-
-      await fetchCart()
-      showToast({ message: 'Order placed successfully!', type: 'success' })
-      router.push(order?.id ? `/orders/${order.id}/tracking` : '/account/orders')
+      if (order?.id) {
+        router.push(`/orders/${order.id}/payment-status`)
+        return
+      }
+      showToast({ message: 'Payment link could not be generated. Please check your orders.', type: 'error' })
+      router.push('/account/orders')
     } catch (err: any) {
       showToast({ message: err.response?.data?.message || 'Failed to place order', type: 'error' })
     } finally {
@@ -534,7 +437,7 @@ export default function CheckoutPage() {
                           }
                           className="rounded-xl bg-primary px-8 py-3.5 text-sm font-bold text-primary-foreground hover:bg-primary/90 shadow transition-transform active:scale-95 flex items-center gap-2"
                         >
-                          Continue to Delivery Mode
+                          Continue to Payment
                         </button>
                       </div>
                     )}
@@ -544,56 +447,36 @@ export default function CheckoutPage() {
             </AnimatePresence>
           </div>
 
-          {/* STEP 2: DELIVERY MODE (HYPERLOCAL vs STANDARD) */}
+          {/* STEP 2: PAYMENT METHOD */}
           <div
             className={`rounded-3xl border transition-all duration-300 ${
               currentStep === 2
                 ? 'border-primary/30 bg-card shadow-sm ring-1 ring-primary/10'
-                : 'border-border bg-card/50 hover:bg-card hover:border-primary/20'
+                : 'border-border bg-card/50'
             }`}
           >
             <div
-              className={`flex items-center justify-between p-6 ${
+              className={`flex items-center gap-4 p-6 ${
                 !selectedAddressId ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'
               }`}
               onClick={() => {
                 if (selectedAddressId) setCurrentStep(2)
               }}
             >
-              <div className="flex items-center gap-4">
-                <div
-                  className={`grid size-8 place-items-center rounded-full font-black text-sm transition-colors ${
-                    currentStep === 2 ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground'
-                  }`}
-                >
-                  2
-                </div>
-                <div>
-                  <h2
-                    className={`text-lg font-bold ${
-                      currentStep === 2 ? 'text-foreground' : 'text-muted-foreground'
-                    }`}
-                  >
-                    Delivery Mode
-                  </h2>
-                  {currentStep !== 2 && selectedDeliveryOption && (
-                    <p className="text-sm text-muted-foreground font-medium mt-0.5">
-                      {selectedDeliveryOption.label} •{' '}
-                      {selectedDeliveryOption.deliveryCharge === 0
-                        ? 'FREE'
-                        : formatINR(selectedDeliveryOption.deliveryCharge)}
-                    </p>
-                  )}
-                </div>
+              <div
+                className={`grid size-8 place-items-center rounded-full font-black text-sm transition-colors ${
+                  currentStep === 2 ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground'
+                }`}
+              >
+                2
               </div>
-              {currentStep === 3 && (
-                <button
-                  type="button"
-                  className="text-primary text-sm font-bold px-3 py-1 hover:bg-primary/10 rounded-lg transition-colors"
-                >
-                  Change
-                </button>
-              )}
+              <h2
+                className={`text-lg font-bold ${
+                  currentStep === 2 ? 'text-foreground' : 'text-muted-foreground'
+                }`}
+              >
+                Payment Method
+              </h2>
             </div>
 
             <AnimatePresence>
@@ -604,225 +487,32 @@ export default function CheckoutPage() {
                   exit={{ height: 0, opacity: 0 }}
                   className="overflow-hidden"
                 >
-                  <div className="px-6 pb-6 pt-2 space-y-4">
-                    {deliveryOptionsData?.distanceFromStoreKm != null && (
-                      <p className="text-xs font-semibold text-muted-foreground">
-                        Selected address ({deliveryOptionsData.pincode}) is{' '}
-                        <span className="text-foreground font-bold">
-                          {deliveryOptionsData.distanceFromStoreKm.toFixed(1)} km
-                        </span>{' '}
-                        from Manoj Mobiles store.
-                      </p>
-                    )}
-
-                    {loadingDeliveryOptions ? (
-                      <div className="flex items-center gap-3 p-6 rounded-2xl border border-border bg-muted/20 text-sm font-semibold text-muted-foreground">
-                        <span className="size-4 animate-spin rounded-full border-2 border-primary border-t-transparent" />
-                        Checking Express Hyperlocal &amp; Standard delivery eligibility...
-                      </div>
-                    ) : deliveryOptionsError ? (
-                      <div className="p-4 rounded-2xl border border-amber-500/30 bg-amber-500/10 text-sm font-semibold text-amber-700 dark:text-amber-400">
-                        {deliveryOptionsError} You can still proceed — delivery mode will be assigned automatically.
-                      </div>
-                    ) : deliveryOptionsData && deliveryOptionsData.options.length > 0 ? (
-                      <div className="grid gap-4 sm:grid-cols-2">
-                        {deliveryOptionsData.options.map((opt) => {
-                          const isSelected = selectedDeliveryType === opt.type
-                          const isHyperlocal = opt.type === 'HYPERLOCAL'
-                          const isRecommended = deliveryOptionsData.recommendedType === opt.type
-                          return (
-                            <label
-                              key={opt.type}
-                              className={`group relative flex flex-col justify-between gap-3 rounded-2xl border-2 p-5 transition-all ${
-                                !opt.available
-                                  ? 'border-border bg-muted/30 opacity-60 cursor-not-allowed'
-                                  : isSelected
-                                    ? isHyperlocal
-                                      ? 'border-orange-500 bg-orange-500/5 shadow-sm cursor-pointer'
-                                      : 'border-primary bg-primary/5 shadow-sm cursor-pointer'
-                                    : 'border-border bg-background hover:border-primary/30 hover:bg-muted/30 cursor-pointer'
-                              }`}
-                            >
-                              <input
-                                type="radio"
-                                name="deliveryType"
-                                value={opt.type}
-                                disabled={!opt.available}
-                                checked={isSelected}
-                                onChange={() => opt.available && setSelectedDeliveryType(opt.type)}
-                                className="sr-only"
-                              />
-                              <div>
-                                <div className="flex items-center justify-between gap-2 mb-2.5">
-                                  <div className="flex items-center gap-2">
-                                    <div
-                                      className={`size-9 rounded-xl flex items-center justify-center ${
-                                        isHyperlocal
-                                          ? 'bg-orange-500/15 text-orange-600 dark:text-orange-400'
-                                          : 'bg-blue-500/15 text-blue-600 dark:text-blue-400'
-                                      }`}
-                                    >
-                                      {isHyperlocal ? <FaBolt size={16} /> : <FaTruckFast size={16} />}
-                                    </div>
-                                    {opt.available && isRecommended && (
-                                      <span className="rounded-full bg-orange-500/15 px-2 py-0.5 text-[10px] font-black uppercase tracking-wider text-orange-600 dark:text-orange-400">
-                                        Recommended
-                                      </span>
-                                    )}
-                                  </div>
-                                  <div
-                                    className={`size-5 rounded-full border-2 flex items-center justify-center transition-colors ${
-                                      isSelected
-                                        ? isHyperlocal
-                                          ? 'border-orange-500'
-                                          : 'border-primary'
-                                        : 'border-muted-foreground/30'
-                                    }`}
-                                  >
-                                    {isSelected && (
-                                      <div
-                                        className={`size-2.5 rounded-full ${
-                                          isHyperlocal ? 'bg-orange-500' : 'bg-primary'
-                                        }`}
-                                      />
-                                    )}
-                                  </div>
-                                </div>
-
-                                <p className="text-base font-black text-foreground">{opt.label}</p>
-                                <p className="text-xs text-muted-foreground font-medium mt-1 leading-relaxed">
-                                  {opt.available
-                                    ? opt.description
-                                    : opt.unavailableReason || 'Not available for this address'}
-                                </p>
-                              </div>
-
-                              <div className="pt-3 border-t border-border/60 flex items-center justify-between gap-2 text-xs">
-                                <div className="flex flex-wrap gap-1.5">
-                                  {opt.available && opt.liveTrackingSupported && (
-                                    <span className="rounded-md bg-orange-500/10 text-orange-600 dark:text-orange-400 px-2 py-0.5 font-bold">
-                                      Live Map
-                                    </span>
-                                  )}
-                                  {opt.available && (
-                                    <span className="rounded-md bg-muted px-2 py-0.5 font-semibold text-muted-foreground">
-                                      {opt.codAvailable ? 'COD OK' : 'Prepaid Only'}
-                                    </span>
-                                  )}
-                                </div>
-                                {opt.available ? (
-                                  <span
-                                    className={`font-black text-sm ${
-                                      opt.deliveryCharge === 0
-                                        ? 'text-emerald-600 dark:text-emerald-400'
-                                        : 'text-foreground'
-                                    }`}
-                                  >
-                                    {opt.deliveryCharge === 0 ? 'FREE' : formatINR(opt.deliveryCharge)}
-                                  </span>
-                                ) : (
-                                  <span className="font-bold text-muted-foreground">Unavailable</span>
-                                )}
-                              </div>
-                            </label>
-                          )
-                        })}
-                      </div>
-                    ) : null}
-
-                    <div className="pt-4 flex justify-end border-t border-border">
-                      <button
-                        type="button"
-                        disabled={loadingDeliveryOptions}
-                        onClick={() => setCurrentStep(3)}
-                        className="rounded-xl bg-primary px-8 py-3.5 text-sm font-bold text-primary-foreground hover:bg-primary/90 shadow transition-transform active:scale-95 disabled:opacity-50"
-                      >
-                        Continue to Payment
-                      </button>
-                    </div>
-                  </div>
-                </motion.div>
-              )}
-            </AnimatePresence>
-          </div>
-
-          {/* STEP 3: PAYMENT METHOD */}
-          <div
-            className={`rounded-3xl border transition-all duration-300 ${
-              currentStep === 3
-                ? 'border-primary/30 bg-card shadow-sm ring-1 ring-primary/10'
-                : 'border-border bg-card/50'
-            }`}
-          >
-            <div
-              className={`flex items-center gap-4 p-6 ${
-                !selectedAddressId ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'
-              }`}
-              onClick={() => {
-                if (selectedAddressId) setCurrentStep(3)
-              }}
-            >
-              <div
-                className={`grid size-8 place-items-center rounded-full font-black text-sm transition-colors ${
-                  currentStep === 3 ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground'
-                }`}
-              >
-                3
-              </div>
-              <h2
-                className={`text-lg font-bold ${
-                  currentStep === 3 ? 'text-foreground' : 'text-muted-foreground'
-                }`}
-              >
-                Payment Method
-              </h2>
-            </div>
-
-            <AnimatePresence>
-              {currentStep === 3 && (
-                <motion.div
-                  initial={{ height: 0, opacity: 0 }}
-                  animate={{ height: 'auto', opacity: 1 }}
-                  exit={{ height: 0, opacity: 0 }}
-                  className="overflow-hidden"
-                >
                   <div className="px-6 pb-6 pt-2">
-                    <div className="grid gap-4 sm:grid-cols-2">
+                    <div className="grid gap-4">
                       {[
                         {
                           id: 'ONLINE' as const,
                           label: 'Pay Online',
                           desc: 'Cards, UPI, Wallets via Pine Labs',
                           icon: FaCreditCard,
-                          disabled: false,
-                        },
-                        {
-                          id: 'COD' as const,
-                          label: 'Cash on Delivery',
-                          desc: codAllowed ? 'Pay at your doorstep' : 'Unavailable for selected delivery mode',
-                          icon: FaMoneyBill,
-                          disabled: !codAllowed,
                         },
                       ].map((method) => {
                         const isSelected = paymentMethod === method.id
                         return (
                           <label
                             key={method.id}
-                            className={`group relative flex flex-col gap-1 rounded-2xl border-2 p-5 transition-all ${
-                              method.disabled
-                                ? 'border-border bg-muted/30 opacity-50 cursor-not-allowed'
-                                : isSelected
-                                  ? 'border-primary bg-primary/5 shadow-sm cursor-pointer'
-                                  : 'border-border bg-background hover:border-primary/30 hover:bg-muted/30 cursor-pointer'
+                            className={`group relative flex flex-col gap-1 rounded-2xl border-2 p-5 transition-all cursor-pointer ${
+                              isSelected
+                                ? 'border-primary bg-primary/5 shadow-sm'
+                                : 'border-border bg-background hover:border-primary/30 hover:bg-muted/30'
                             }`}
                           >
                             <input
                               type="radio"
                               name="payment"
                               value={method.id}
-                              disabled={method.disabled}
                               checked={isSelected}
-                              onChange={() => !method.disabled && setPaymentMethod(method.id)}
+                              onChange={() => setPaymentMethod(method.id)}
                               className="sr-only"
                             />
                             <div className="flex items-center justify-between mb-2">
@@ -904,38 +594,22 @@ export default function CheckoutPage() {
                 <span>{formatINR(subtotal)}</span>
               </div>
               <div className="flex justify-between items-center text-muted-foreground font-semibold">
-                <span className="flex items-center gap-1.5">
-                  Delivery
-                  {selectedDeliveryOption && (
-                    <span className="text-[10px] font-black uppercase px-1.5 py-0.5 rounded bg-muted text-foreground">
-                      {selectedDeliveryOption.type}
-                    </span>
-                  )}
+                <span>Delivery</span>
+                <span className="text-emerald-600 dark:text-emerald-400 font-bold bg-emerald-500/10 px-2 py-0.5 rounded-md">
+                  FREE
                 </span>
-                {deliveryCharge === 0 ? (
-                  <span className="text-emerald-600 dark:text-emerald-400 font-bold bg-emerald-500/10 px-2 py-0.5 rounded-md">
-                    FREE
-                  </span>
-                ) : (
-                  <span className="font-bold text-foreground">{formatINR(deliveryCharge)}</span>
-                )}
               </div>
-              {selectedDeliveryOption && (
-                <p className="text-xs text-muted-foreground font-medium">
-                  {selectedDeliveryOption.description}
-                </p>
-              )}
             </div>
 
             <div className="mt-6 flex items-center justify-between border-t border-border/50 pt-6 text-xl font-black">
               <span>Total</span>
-              <span className="text-primary">{formatINR(grandTotal)}</span>
+              <span className="text-primary">{formatINR(subtotal)}</span>
             </div>
 
             <button
               type="button"
               onClick={handlePlaceOrder}
-              disabled={placingOrder || currentStep !== 3 || !selectedAddressId}
+              disabled={placingOrder || currentStep !== 2 || !selectedAddressId}
               className="mt-8 flex w-full items-center justify-center gap-2 rounded-2xl bg-primary px-5 py-4 font-black text-lg text-primary-foreground shadow-lg shadow-primary/20 hover:bg-primary/90 disabled:opacity-50 disabled:shadow-none transition-all hover:-translate-y-0.5 active:translate-y-0"
             >
               {placingOrder ? (
@@ -945,7 +619,7 @@ export default function CheckoutPage() {
                 </>
               ) : (
                 <>
-                  {paymentMethod === 'COD' ? 'Confirm Order' : 'Pay Now'} <FaCircleCheck size={20} />
+                  Pay Now <FaCircleCheck size={20} />
                 </>
               )}
             </button>
@@ -965,7 +639,7 @@ export default function CheckoutPage() {
               {editingAddressId ? 'Edit Address' : 'Add New Address'}
             </DialogTitle>
             <DialogDescription className="text-sm font-semibold">
-              Enter your shipping details below. Pin GPS for Express Hyperlocal eligibility.
+              Enter your shipping details below.
             </DialogDescription>
           </DialogHeader>
           <form onSubmit={handleSaveAddress} className="space-y-4">
@@ -1048,14 +722,14 @@ export default function CheckoutPage() {
               {pincodeError && <p className="text-xs text-amber-500 font-bold mt-1.5">{pincodeError}</p>}
             </div>
 
-            {/* Optional GPS Pin for Hyperlocal Distance */}
+            {/* Optional GPS Pin for Delivery Accuracy */}
             <div className="flex items-center justify-between gap-3 rounded-xl border border-border bg-muted/30 p-3">
               <div className="text-xs">
                 <p className="font-bold text-foreground">GPS Location (Optional)</p>
                 <p className="text-muted-foreground">
                   {lat != null && lng != null
                     ? `${lat.toFixed(4)}, ${lng.toFixed(4)}`
-                    : 'Helps verify Express Hyperlocal eligibility'}
+                    : 'Helps pinpoint your delivery location'}
                 </p>
               </div>
               <button
