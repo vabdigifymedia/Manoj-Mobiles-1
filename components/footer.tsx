@@ -66,7 +66,7 @@ export function Footer() {
   const supportEmail = storeSettings?.supportEmail || 'support@manojmobiles.com'
 
   return (
-    <footer id="site-footer" className="border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-slate-800 dark:text-slate-200 mt-auto">
+    <footer id="site-footer" className={`border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 text-slate-800 dark:text-slate-200 mt-auto ${pathname?.startsWith('/categories') ? 'hidden md:block' : ''}`}>
       {/* Top Trust Ribbon */}
       <div className="border-b border-slate-100 dark:border-slate-800/80 bg-slate-50/70 dark:bg-slate-900/60 py-6">
         <div className="mx-auto max-w-[1440px] px-4 sm:px-6 lg:px-8 xl:px-10">

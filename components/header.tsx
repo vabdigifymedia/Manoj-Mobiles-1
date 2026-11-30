@@ -699,6 +699,16 @@ export function Header() {
     setShowDrawerCategories(false)
   }, [pathname])
 
+  // Allow mobile bottom navbar's Category button to open the mobile category drawer
+  useEffect(() => {
+    const handleOpenMobileCategories = () => {
+      setShowDrawerCategories(true)
+      setMobileMenuOpen(true)
+    }
+    window.addEventListener('open_mobile_categories', handleOpenMobileCategories)
+    return () => window.removeEventListener('open_mobile_categories', handleOpenMobileCategories)
+  }, [])
+
   // Pincode submission handler
   const handleApplyPincode = (codeToApply?: string) => {
     const code = (codeToApply || tempPincode).trim()
@@ -751,7 +761,7 @@ export function Header() {
       <header
         style={{ fontFamily: 'var(--font-poppins), var(--font-inter), sans-serif' }}
         className={`sticky top-0 z-40 w-full bg-white dark:bg-zinc-950 border-b border-slate-200/90 dark:border-zinc-800 shadow-[0_1px_4px_rgba(15,23,42,0.05)] transition-colors ${
-          pathname?.startsWith('/product/') ? 'hidden md:block' : ''
+          pathname?.startsWith('/product/') || pathname?.startsWith('/categories') ? 'hidden md:block' : ''
         }`}
       >
         {/* ============================================================ */}
