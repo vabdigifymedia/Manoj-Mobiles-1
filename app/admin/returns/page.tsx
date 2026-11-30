@@ -67,9 +67,8 @@ function getTransitionWarning(targetStatus: string, item?: ReturnRequestResponse
   if (upper === 'REFUNDED') {
     return {
       title: 'Automatic Inventory Restock & Pine Labs Refund',
-      text: `Marking this return as REFUNDED will restock ${item?.qty ?? 1} unit(s) back into inventory and trigger a Pine Labs refund${
-        item?.refundAmount != null ? ` of ${formatINR(item.refundAmount)}` : ''
-      }.`,
+      text: `Marking this return as REFUNDED will restock ${item?.qty ?? 1} unit(s) back into inventory and trigger a Pine Labs refund${item?.refundAmount != null ? ` of ${formatINR(item.refundAmount)}` : ''
+        }.`,
       tone: 'border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-300',
     }
   }
@@ -139,7 +138,7 @@ export default function AdminReturnsPage() {
   }
 
   const handleCopy = (key: string, val: string) => {
-    navigator.clipboard?.writeText(val).catch(() => {})
+    navigator.clipboard?.writeText(val).catch(() => { })
     setCopiedId(key)
     setTimeout(() => setCopiedId(null), 1800)
   }
@@ -230,11 +229,10 @@ export default function AdminReturnsPage() {
 
       {pageNotice && (
         <div
-          className={`flex items-start gap-2.5 rounded-2xl border px-4 py-3 text-xs sm:text-sm font-bold ${
-            pageNotice.type === 'success'
+          className={`flex items-start gap-2.5 rounded-2xl border px-4 py-3 text-xs sm:text-sm font-bold ${pageNotice.type === 'success'
               ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
               : 'bg-destructive/10 border-destructive/30 text-destructive'
-          }`}
+            }`}
         >
           {pageNotice.type === 'success' ? (
             <FaCircleCheck size={15} className="shrink-0 mt-0.5" />
@@ -258,11 +256,10 @@ export default function AdminReturnsPage() {
                   setStatusFilter(status)
                   setPage(0)
                 }}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors ${
-                  active
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors ${active
                     ? 'bg-blue-600 text-white dark:bg-white dark:text-zinc-950'
                     : 'bg-muted/60 text-muted-foreground hover:text-foreground hover:bg-muted'
-                }`}
+                  }`}
               >
                 {status}
               </button>
