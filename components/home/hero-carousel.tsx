@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useCallback, useRef } from 'react'
+import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import Link from 'next/link'
 import { FaFire, FaChevronLeft, FaChevronRight } from 'react-icons/fa6'
 import type { BannerResponseDTO } from '@/lib/types'
@@ -9,6 +9,11 @@ import { parseBanner } from '@/lib/bannerUtils'
 interface HeroCarouselProps {
   banners: BannerResponseDTO[]
   className?: string
+}
+
+interface SlideRatios {
+  desktop?: number
+  mobile?: number
 }
 
 function BannerLinkWrapper({
@@ -36,35 +41,58 @@ function BannerLinkWrapper({
 }
 
 export function HeroCarousel({ banners, className }: HeroCarouselProps) {
-  // Normalize banners and filter active ones
-  const activeBanners = (banners || []).map(parseBanner).filter((b) => b.isActive && b.imageUrl)
+  // Normalize banners and filter active ones (memoized so image preloading does not re-run on slide changes)
+  const activeBanners = useMemo(
+    () => (banners || []).map(parseBanner).filter((b) => b.isActive && b.imageUrl),
+    [banners]
+  )
   const total = activeBanners.length
 
   const [current, setCurrent] = useState(0)
   const [previous, setPrevious] = useState<number | null>(null)
   const [isTransitioning, setIsTransitioning] = useState(false)
   const [isHovered, setIsHovered] = useState(false)
-  const [aspectRatios, setAspectRatios] = useState<Record<number, number>>({})
+  const [aspectRatios, setAspectRatios] = useState<Record<number, SlideRatios>>({})
   const touchStartX = useRef<number | null>(null)
 
-  // Pre-load all banner images and detect their natural aspect ratio
+  // Pre-load all desktop & mobile banner images and detect their separate natural aspect ratios
   useEffect(() => {
+    let cancelled = false
+    setAspectRatios({})
+
     activeBanners.forEach((banner, index) => {
-      if (!banner.imageUrl) return
-      const img = new Image()
-      img.onload = () => {
-        if (img.naturalWidth > 0 && img.naturalHeight > 0) {
-          const ratio = img.naturalWidth / img.naturalHeight
-          setAspectRatios((prev) => ({ ...prev, [index]: ratio }))
+      if (banner.imageUrl) {
+        const img = new Image()
+        img.onload = () => {
+          if (!cancelled && img.naturalWidth > 0 && img.naturalHeight > 0) {
+            const ratio = img.naturalWidth / img.naturalHeight
+            setAspectRatios((prev) => ({
+              ...prev,
+              [index]: { ...prev[index], desktop: ratio },
+            }))
+          }
         }
+        img.src = banner.imageUrl
       }
-      img.src = banner.imageUrl
 
       if (banner.mobileImageUrl) {
         const mobImg = new Image()
+        mobImg.onload = () => {
+          if (!cancelled && mobImg.naturalWidth > 0 && mobImg.naturalHeight > 0) {
+            const ratio = mobImg.naturalWidth / mobImg.naturalHeight
+            setAspectRatios((prev) => ({
+              ...prev,
+              [index]: { ...prev[index], mobile: ratio },
+            }))
+          }
+        }
         mobImg.src = banner.mobileImageUrl
       }
     })
+
+    return () => {
+      cancelled = true
+    }
   }, [activeBanners])
 
   // Ensure current index is within bounds if banner count changes
@@ -181,18 +209,24 @@ export function HeroCarousel({ banners, className }: HeroCarouselProps) {
     )
   }
 
-  // Active slide ratio
-  const activeRatio = aspectRatios[current]
+  // Active slide ratios (tracked separately for mobile <=639px and desktop >=640px)
+  const activeBanner = activeBanners[current]
+  const activeIsImageOnly =
+    activeBanner?.bannerMode === 'IMAGE_ONLY' ||
+    !activeBanner?.subtitle ||
+    activeBanner?.badgeText === '[IMAGE_ONLY]'
+  const currentRatios = aspectRatios[current]
+  const desktopRatio = currentRatios?.desktop
+  const mobileRatio = activeBanner?.mobileImageUrl
+    ? currentRatios?.mobile
+    : currentRatios?.desktop
 
   // Multiple banners:
-  // Natural image width (100%) with dynamic height matching the active image
-  // Zero black bars on desktop and mobile
+  // Full width (100%) with height automatically matching the active breakpoint's image ratio
+  // Zero cropping and zero side bars on both mobile and desktop
   return (
     <div
-      className={`banner-container relative w-full overflow-hidden rounded-2xl sm:rounded-3xl shadow-md border border-border/70 group select-none bg-transparent transition-[aspect-ratio] duration-500 ease-in-out ${className || ''}`}
-      style={{
-        aspectRatio: activeRatio ? `${activeRatio}` : undefined,
-      }}
+      className={`w-full ${className || ''}`}
       onMouseEnter={() => setIsHovered(true)}
       onMouseLeave={() => setIsHovered(false)}
       onTouchStart={handleTouchStart}
@@ -200,138 +234,180 @@ export function HeroCarousel({ banners, className }: HeroCarouselProps) {
       role="region"
       aria-label="Homepage Hero Carousel"
     >
-      {/* Slides Container */}
-      <div className="relative w-full h-full">
-        {activeBanners.map((banner, index) => {
-          const isCurrent = index === current
-          const isPrevious = index === previous
-          const isVisible = isCurrent || isPrevious
+      <div
+        className={`banner-container relative w-full overflow-hidden rounded-2xl sm:rounded-3xl shadow-md border border-border/70 group select-none bg-transparent transition-[aspect-ratio] duration-500 ease-in-out ${
+          activeIsImageOnly
+            ? 'aspect-[var(--hero-aspect-mobile)] sm:aspect-[var(--hero-aspect-desktop)]'
+            : 'min-h-[220px] sm:min-h-[320px] lg:min-h-[400px]'
+        }`}
+        style={
+          activeIsImageOnly
+            ? ({
+                '--hero-aspect-mobile': mobileRatio ? String(mobileRatio) : 'auto',
+                '--hero-aspect-desktop': desktopRatio ? String(desktopRatio) : 'auto',
+              } as React.CSSProperties)
+            : undefined
+        }
+      >
+        {/* Slides Container */}
+        <div className="relative w-full h-full">
+          {activeBanners.map((banner, index) => {
+            const isCurrent = index === current
+            const isPrevious = index === previous
+            const isVisible = isCurrent || isPrevious
 
-          if (!isVisible) return null
+            if (!isVisible) return null
 
-          const isImageOnly =
-            banner.bannerMode === 'IMAGE_ONLY' ||
-            !banner.subtitle ||
-            banner.badgeText === '[IMAGE_ONLY]'
+            const isImageOnly =
+              banner.bannerMode === 'IMAGE_ONLY' ||
+              !banner.subtitle ||
+              banner.badgeText === '[IMAGE_ONLY]'
 
-          // Solid ghost-free crossfade:
-          // Incoming slide (isCurrent) has z-10 and fades in over previous slide (z-0)
-          const zIndex = isCurrent ? 10 : 0
-          const opacity = isCurrent ? 'opacity-100' : 'opacity-100'
+            // Solid ghost-free crossfade:
+            // Incoming slide (isCurrent) has z-10 and fades in over previous slide (z-0)
+            const zIndex = isCurrent ? 10 : 0
+            const animClass =
+              isCurrent && isTransitioning ? 'animate-in fade-in duration-500' : ''
 
-          return (
-            <div
-              key={banner.id || index}
-              className={`absolute inset-0 w-full h-full transition-opacity duration-500 ease-in-out ${opacity}`}
-              style={{ zIndex }}
-              aria-hidden={!isCurrent}
-            >
-              {isImageOnly ? (
-                /* Pure Readymade Image Banner with 100% Full-Width Display */
-                <BannerLinkWrapper href={banner.linkUrl} className="block w-full h-full">
-                  <picture className="block w-full h-full">
-                    {banner.mobileImageUrl && (
-                      <source media="(max-width: 639px)" srcSet={banner.mobileImageUrl} />
-                    )}
-                    <img
-                      src={banner.imageUrl}
-                      alt={banner.title || `Banner ${index + 1}`}
-                      className="w-full h-full object-contain block"
-                      loading={index === 0 ? 'eager' : 'lazy'}
-                      onLoad={(e) => {
-                        const img = e.currentTarget
-                        if (img.naturalWidth > 0 && img.naturalHeight > 0) {
-                          setAspectRatios((prev) => ({
-                            ...prev,
-                            [index]: img.naturalWidth / img.naturalHeight,
-                          }))
-                        }
-                      }}
-                    />
-                  </picture>
-                </BannerLinkWrapper>
-              ) : (
-                /* Text + Image Composition Banner */
-                <div className="relative w-full h-full bg-zinc-950 text-white flex items-center px-6 sm:px-10 lg:px-14 overflow-hidden">
-                  <div className="absolute inset-0 pointer-events-none">
-                    <img
-                      src={banner.imageUrl}
-                      alt={banner.title || 'Banner'}
-                      className="w-full h-full object-cover object-right opacity-85"
-                    />
-                    <div className="absolute inset-0 bg-gradient-to-r from-zinc-950 via-zinc-950/80 to-transparent" />
+            return (
+              <div
+                key={banner.id || index}
+                className={`absolute inset-0 w-full h-full ${animClass}`}
+                style={{ zIndex }}
+                aria-hidden={!isCurrent}
+              >
+                {isImageOnly ? (
+                  /* Pure Readymade Image Banner with 100% Full-Width Display */
+                  <BannerLinkWrapper href={banner.linkUrl} className="block w-full h-full">
+                    <picture className="block w-full h-full">
+                      {banner.mobileImageUrl && (
+                        <source media="(max-width: 639px)" srcSet={banner.mobileImageUrl} />
+                      )}
+                      <img
+                        src={banner.imageUrl}
+                        alt={banner.title || `Banner ${index + 1}`}
+                        className="w-full h-full object-contain object-center block"
+                        loading="eager"
+                        onLoad={(e) => {
+                          const img = e.currentTarget
+                          if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+                            const ratio = img.naturalWidth / img.naturalHeight
+                            const isMobileViewport =
+                              typeof window !== 'undefined' &&
+                              window.matchMedia('(max-width: 639px)').matches &&
+                              Boolean(banner.mobileImageUrl)
+                            setAspectRatios((prev) => ({
+                              ...prev,
+                              [index]: {
+                                ...prev[index],
+                                ...(isMobileViewport ? { mobile: ratio } : { desktop: ratio }),
+                              },
+                            }))
+                          }
+                        }}
+                      />
+                    </picture>
+                  </BannerLinkWrapper>
+                ) : (
+                  /* Text + Image Composition Banner */
+                  <div className="relative w-full h-full min-h-[220px] sm:min-h-[320px] lg:min-h-[400px] bg-zinc-950 text-white flex items-center px-6 py-8 sm:px-10 sm:py-12 lg:px-14 overflow-hidden">
+                    <div className="absolute inset-0 pointer-events-none">
+                      <img
+                        src={banner.imageUrl}
+                        alt={banner.title || 'Banner'}
+                        className="w-full h-full object-cover object-right opacity-85"
+                      />
+                      <div className="absolute inset-0 bg-gradient-to-r from-zinc-950 via-zinc-950/80 to-transparent" />
+                    </div>
+                    <div className="relative z-10 max-w-lg">
+                      {banner.badgeText && (
+                        <span className="mb-2 sm:mb-3 inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 text-[10px] sm:text-xs font-bold backdrop-blur-md">
+                          <FaFire size={12} className="text-orange-400" /> {banner.badgeText}
+                        </span>
+                      )}
+                      <h2 className="text-xl sm:text-3xl md:text-5xl font-black leading-tight">
+                        {banner.title}
+                      </h2>
+                      {banner.subtitle && (
+                        <p className="mt-2 text-xs sm:text-sm text-white/80 line-clamp-2">
+                          {banner.subtitle}
+                        </p>
+                      )}
+                      {banner.linkUrl && (
+                        <BannerLinkWrapper
+                          href={banner.linkUrl}
+                          className="mt-4 inline-flex items-center gap-2 rounded-xl bg-white px-5 py-2.5 text-xs sm:text-sm font-bold text-black hover:bg-white/90 transition-all shadow-md"
+                        >
+                          {banner.ctaText || 'Shop Now'} →
+                        </BannerLinkWrapper>
+                      )}
+                    </div>
                   </div>
-                  <div className="relative z-10 max-w-lg">
-                    {banner.badgeText && (
-                      <span className="mb-2 sm:mb-3 inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 text-[10px] sm:text-xs font-bold backdrop-blur-md">
-                        <FaFire size={12} className="text-orange-400" /> {banner.badgeText}
-                      </span>
-                    )}
-                    <h2 className="text-xl sm:text-3xl md:text-5xl font-black leading-tight">
-                      {banner.title}
-                    </h2>
-                    {banner.subtitle && (
-                      <p className="mt-2 text-xs sm:text-sm text-white/80 line-clamp-2">
-                        {banner.subtitle}
-                      </p>
-                    )}
-                    {banner.linkUrl && (
-                      <BannerLinkWrapper
-                        href={banner.linkUrl}
-                        className="mt-4 inline-flex items-center gap-2 rounded-xl bg-white px-5 py-2.5 text-xs sm:text-sm font-bold text-black hover:bg-white/90 transition-all shadow-md"
-                      >
-                        {banner.ctaText || 'Shop Now'} →
-                      </BannerLinkWrapper>
-                    )}
-                  </div>
-                </div>
+                )}
+              </div>
+            )
+          })}
+
+          {/* In-flow sizer image ensuring container height matches active image before/without JS */}
+          {activeIsImageOnly && (
+            <picture className="invisible block w-full pointer-events-none select-none">
+              {activeBanner?.mobileImageUrl && (
+                <source media="(max-width: 639px)" srcSet={activeBanner.mobileImageUrl} />
               )}
-            </div>
-          )
-        })}
-
-        {/* In-flow sizer image ensuring the container naturally adapts height even before JS executes */}
-        <picture className="invisible block w-full pointer-events-none select-none">
-          {activeBanners[current]?.mobileImageUrl && (
-            <source media="(max-width: 639px)" srcSet={activeBanners[current].mobileImageUrl} />
+              <img
+                src={activeBanner?.imageUrl}
+                alt=""
+                aria-hidden="true"
+                className="w-full h-auto block"
+              />
+            </picture>
           )}
-          <img
-            src={activeBanners[current]?.imageUrl}
-            alt=""
-            aria-hidden="true"
-            className="w-full h-auto block"
-          />
-        </picture>
+        </div>
+
+        {/* Desktop Manual Navigation Arrows (Hidden on mobile so they never overlap banner content) */}
+        <button
+          type="button"
+          onClick={prev}
+          aria-label="Previous Slide"
+          className="hidden sm:flex absolute left-4 top-1/2 -translate-y-1/2 z-20 size-10 rounded-full bg-black/40 hover:bg-black/75 text-white backdrop-blur-md items-center justify-center border border-white/15 shadow-lg transition-all opacity-0 group-hover:opacity-100 focus:opacity-100"
+        >
+          <FaChevronLeft size={14} />
+        </button>
+
+        <button
+          type="button"
+          onClick={next}
+          aria-label="Next Slide"
+          className="hidden sm:flex absolute right-4 top-1/2 -translate-y-1/2 z-20 size-10 rounded-full bg-black/40 hover:bg-black/75 text-white backdrop-blur-md items-center justify-center border border-white/15 shadow-lg transition-all opacity-0 group-hover:opacity-100 focus:opacity-100"
+        >
+          <FaChevronRight size={14} />
+        </button>
+
+        {/* Desktop Pagination Indicators (Unchanged floating pill on sm+) */}
+        <div className="hidden sm:flex absolute bottom-4 left-1/2 -translate-x-1/2 z-20 items-center gap-1.5 rounded-full bg-black/50 px-3 py-1.5 backdrop-blur-md border border-white/10 shadow-lg pointer-events-auto">
+          {activeBanners.map((_, i) => (
+            <button
+              key={i}
+              type="button"
+              onClick={() => goToSlide(i)}
+              className={`h-2 rounded-full transition-all duration-300 ${
+                i === current ? 'w-6 bg-white shadow-xs' : 'w-2 bg-white/40 hover:bg-white/70'
+              }`}
+              aria-label={`Go to slide ${i + 1}`}
+            />
+          ))}
+        </div>
       </div>
 
-      {/* Manual Navigation Arrows (Subtle on hover, accessible on focus) */}
-      <button
-        type="button"
-        onClick={prev}
-        aria-label="Previous Slide"
-        className="absolute left-2.5 sm:left-4 top-1/2 -translate-y-1/2 z-20 size-8 sm:size-10 rounded-full bg-black/40 hover:bg-black/75 text-white backdrop-blur-md flex items-center justify-center border border-white/15 shadow-lg transition-all opacity-0 group-hover:opacity-100 focus:opacity-100"
-      >
-        <FaChevronLeft size={14} />
-      </button>
-
-      <button
-        type="button"
-        onClick={next}
-        aria-label="Next Slide"
-        className="absolute right-2.5 sm:right-4 top-1/2 -translate-y-1/2 z-20 size-8 sm:size-10 rounded-full bg-black/40 hover:bg-black/75 text-white backdrop-blur-md flex items-center justify-center border border-white/15 shadow-lg transition-all opacity-0 group-hover:opacity-100 focus:opacity-100"
-      >
-        <FaChevronRight size={14} />
-      </button>
-
-      {/* Subtle Bottom Pagination Indicators */}
-      <div className="absolute bottom-2.5 sm:bottom-4 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1.5 rounded-full bg-black/50 px-3 py-1.5 backdrop-blur-md border border-white/10 shadow-lg pointer-events-auto">
+      {/* Mobile Pagination Indicators (Below banner so dots never overlap banner image/text) */}
+      <div className="flex sm:hidden items-center justify-center gap-1.5 mt-2.5">
         {activeBanners.map((_, i) => (
           <button
             key={i}
             type="button"
             onClick={() => goToSlide(i)}
             className={`h-2 rounded-full transition-all duration-300 ${
-              i === current ? 'w-6 bg-white shadow-xs' : 'w-2 bg-white/40 hover:bg-white/70'
+              i === current ? 'w-6 bg-foreground' : 'w-2 bg-foreground/25 hover:bg-foreground/50'
             }`}
             aria-label={`Go to slide ${i + 1}`}
           />
