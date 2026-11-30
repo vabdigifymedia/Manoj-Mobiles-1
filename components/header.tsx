@@ -3,11 +3,9 @@
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
 import {
-  FaBars,
   FaXmark,
   FaMagnifyingGlass,
   FaHeart,
-  FaBagShopping,
   FaUser,
   FaLocationDot,
   FaSun,
@@ -31,6 +29,17 @@ import {
   FaArrowLeft,
   FaTableCellsLarge,
 } from 'react-icons/fa6'
+import {
+  MapPin,
+  Search,
+  Heart,
+  Sun,
+  Moon,
+  CircleUserRound,
+  ShoppingBag,
+  ChevronDown,
+  Menu,
+} from 'lucide-react'
 import { useTheme } from 'next-themes'
 import { useEffect, useState, useRef, useTransition, useCallback } from 'react'
 import { useStore } from './store-provider'
@@ -39,6 +48,7 @@ import { apiClient } from '@/lib/apiClient'
 import type { ProductListResponseDTO, BrandResponseDTO, CategoryResponseDTO, StoreSettingResponseDTO } from '@/lib/types'
 import { type SearchSuggestionItem, POPULAR_SEARCH_SUGGESTIONS } from '@/lib/smartSearch'
 import { SearchOverlay } from './search-overlay'
+import { BrandLogo } from '@/components/brand-logo'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -732,32 +742,15 @@ export function Header() {
     return null
   }
 
-  const announcementText = storeSettings?.announcementText || 'Free delivery on orders above ₹999 · Easy 7-day returns'
-  const announcementLink = storeSettings?.announcementLink
-  const announcementActive = storeSettings?.announcementActive !== false
-
   return (
     <>
       {/* Mobile Fullscreen Search Overlay */}
       <SearchOverlay open={showMobileSearch} onClose={() => setShowMobileSearch(false)} />
 
-      {/* Top Announcement Bar */}
-      {announcementActive && (
-        <div className="hidden md:block bg-blue-600 dark:bg-blue-700 px-4 py-1.5 text-center text-xs font-semibold text-white tracking-wide">
-          <div className="mx-auto max-w-[1440px] px-4 sm:px-6 lg:px-8 xl:px-10 flex items-center justify-center gap-2">
-            <span className="inline-block size-1.5 rounded-full bg-blue-200 animate-pulse" />
-            {announcementLink ? (
-              <Link href={announcementLink} className="hover:underline">{announcementText}</Link>
-            ) : (
-              <span>{announcementText}</span>
-            )}
-          </div>
-        </div>
-      )}
-
       {/* MAIN NAVBAR CONTAINER */}
       <header
-        className={`sticky top-0 z-40 w-full bg-white dark:bg-zinc-950 border-b border-slate-200 dark:border-zinc-800 shadow-xs transition-colors ${
+        style={{ fontFamily: 'var(--font-poppins), var(--font-inter), sans-serif' }}
+        className={`sticky top-0 z-40 w-full bg-white dark:bg-zinc-950 border-b border-slate-200/90 dark:border-zinc-800 shadow-[0_1px_4px_rgba(15,23,42,0.05)] transition-colors ${
           pathname?.startsWith('/product/') ? 'hidden md:block' : ''
         }`}
       >
@@ -767,15 +760,15 @@ export function Header() {
         <div className="hidden md:block">
           
           {/* DESKTOP TOP ROW */}
-          <div className="border-b border-slate-100 dark:border-zinc-800/70">
-            <div className="mx-auto max-w-[1440px] px-4 sm:px-6 lg:px-8 xl:px-10 py-3 flex items-center justify-between gap-4 lg:gap-6">
+          <div className="border-b border-slate-100 dark:border-zinc-800/80">
+            <div className="mx-auto max-w-[1440px] px-4 sm:px-6 lg:px-8 xl:px-10 py-2.5 flex items-center justify-between gap-3 md:gap-4 lg:gap-6">
               
               {/* 1. Brand Logo */}
               <Link href="/" className="shrink-0 flex items-center select-none group" aria-label="Manoj Mobiles Home">
-                <img
-                  src="/logo.png"
+                <BrandLogo
                   alt="Manoj Mobiles"
-                  className="h-10 lg:h-11 w-auto object-contain shrink-0 dark:[filter:drop-shadow(0_0_1px_rgba(255,255,255,0.85))]"
+                  className="h-8 md:h-9 lg:h-10 w-auto object-contain shrink-0"
+                  priority
                 />
               </Link>
 
@@ -783,28 +776,30 @@ export function Header() {
               <button
                 type="button"
                 onClick={() => setIsLocationModalOpen(true)}
-                className="shrink-0 flex items-center gap-2.5 text-left px-2.5 py-1.5 rounded-lg hover:bg-slate-50 dark:hover:bg-zinc-900 transition-colors group cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                className="shrink-0 flex items-center gap-2 text-left px-1.5 py-1 rounded-md hover:bg-slate-50 dark:hover:bg-zinc-900 transition-colors group cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
                 title={isDetectingLocation ? 'Detecting your location...' : `Delivery to ${pincode}`}
                 aria-label="Delivery location selector"
               >
-                <div className={`size-8 rounded-full bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 grid place-items-center shrink-0 group-hover:scale-105 transition-transform ${isDetectingLocation ? 'animate-pulse' : ''}`}>
-                  <FaLocationDot size={16} />
-                </div>
+                <MapPin
+                  size={20}
+                  strokeWidth={1.85}
+                  className={`text-orange-500 dark:text-orange-400 shrink-0 group-hover:scale-105 transition-transform ${isDetectingLocation ? 'animate-pulse' : ''}`}
+                />
                 <div className="flex flex-col min-w-0">
-                  <span className="text-[11px] font-medium text-slate-500 dark:text-zinc-400 leading-tight">
+                  <span className="text-[11px] font-normal text-slate-500 dark:text-zinc-400 leading-tight">
                     Delivery to
                   </span>
                   <span 
-                    className="text-xs lg:text-sm font-bold text-slate-900 dark:text-white leading-tight underline decoration-slate-300 dark:decoration-zinc-700 underline-offset-2 group-hover:text-blue-600 dark:group-hover:text-blue-400 truncate max-w-[140px] lg:max-w-[190px]"
+                    className="text-[12.5px] lg:text-[13px] font-medium text-slate-900 dark:text-white leading-tight underline decoration-slate-400 dark:decoration-zinc-600 underline-offset-[3px] group-hover:text-blue-600 dark:group-hover:text-blue-400 truncate max-w-[115px] lg:max-w-[175px]"
                     title={isDetectingLocation ? 'Detecting your location...' : pincode}
                   >
-                    {isDetectingLocation ? 'Detecting your location...' : pincode}
+                    {isDetectingLocation ? 'Detecting...' : pincode}
                   </span>
                 </div>
               </button>
 
               {/* 3. Wide Center Search Bar */}
-              <div ref={searchRef} className="flex-1 max-w-xl lg:max-w-2xl relative mx-1 lg:mx-3">
+              <div ref={searchRef} className="flex-1 max-w-xl lg:max-w-2xl relative mx-1 lg:mx-2">
                 <form
                   onSubmit={(e) => {
                     e.preventDefault()
@@ -813,13 +808,13 @@ export function Header() {
                       router.push(`/shop?q=${encodeURIComponent(searchQuery.trim())}`)
                     }
                   }}
-                  className="flex items-center w-full border border-slate-300 dark:border-zinc-700 rounded-lg overflow-hidden bg-white dark:bg-zinc-900 focus-within:border-blue-600 focus-within:ring-2 focus-within:ring-blue-100 dark:focus-within:ring-blue-950/50 transition-all shadow-xs"
+                  className="flex items-center w-full h-10 border border-slate-300 dark:border-zinc-700 rounded-md overflow-hidden bg-white dark:bg-zinc-900 focus-within:border-blue-600 focus-within:ring-1 focus-within:ring-blue-600/20 transition-all"
                 >
                   <input
                     type="text"
                     aria-label="Search products"
                     placeholder="What are you looking for?"
-                    className="w-full bg-transparent px-4 py-2.5 text-sm outline-none placeholder:text-slate-400 dark:placeholder:text-zinc-500 text-slate-900 dark:text-white font-medium"
+                    className="w-full h-full bg-transparent px-3.5 text-[13px] outline-none placeholder:text-slate-400 dark:placeholder:text-zinc-500 text-slate-900 dark:text-white font-normal"
                     value={searchQuery}
                     onChange={e => {
                       setSearchQuery(e.target.value)
@@ -829,10 +824,10 @@ export function Header() {
                   />
                   <button
                     type="submit"
-                    className="bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white px-5 py-2.5 transition-colors flex items-center justify-center shrink-0 cursor-pointer self-stretch"
+                    className="bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white px-3.5 lg:px-4 h-full transition-colors flex items-center justify-center shrink-0 cursor-pointer"
                     aria-label="Search"
                   >
-                    <FaMagnifyingGlass size={16} />
+                    <Search size={18} strokeWidth={2} />
                   </button>
                 </form>
 
@@ -1006,30 +1001,31 @@ export function Header() {
               </div>
 
               {/* 4. Desktop Right-Side Actions (Wishlist, Dark Mode, Profile, Cart) */}
-              <div className="shrink-0 flex items-center gap-4 lg:gap-6">
+              <div className="shrink-0 flex items-center gap-3.5 lg:gap-5 xl:gap-6">
                 
-                {/* A. Wishlist (replaces store locator) */}
+                {/* A. Wishlist */}
                 <Link
                   href="/account/wishlist"
-                  className="flex items-center gap-2 text-slate-700 dark:text-zinc-200 hover:text-blue-600 dark:hover:text-blue-400 transition-colors group select-none py-1"
+                  className="flex items-center gap-2 text-slate-800 dark:text-zinc-200 hover:text-blue-600 dark:hover:text-blue-400 transition-colors group select-none py-1"
                   aria-label="Wishlist"
+                  title="Wishlist"
                 >
                   <div className="relative flex items-center justify-center">
-                    <FaHeart size={18} className="text-blue-600 dark:text-blue-400 group-hover:scale-110 transition-transform" />
+                    <Heart size={19} strokeWidth={1.8} className="text-blue-600 dark:text-blue-400 group-hover:scale-105 transition-transform" />
                     {wishlist?.length > 0 && (
-                      <span className="absolute -top-1.5 -right-2 grid size-4 place-items-center rounded-full bg-blue-600 text-[9px] font-black text-white leading-none shadow-xs">
+                      <span className="absolute -top-1.5 -right-2 grid size-4 place-items-center rounded-full bg-blue-600 text-[9px] font-bold text-white leading-none shadow-xs">
                         {wishlist.length > 9 ? '9+' : wishlist.length}
                       </span>
                     )}
                   </div>
-                  <span className="text-xs font-semibold">Wishlist</span>
+                  <span className="hidden lg:inline text-[13px] font-medium">Wishlist</span>
                 </Link>
 
                 {/* B. Dark Mode Toggle */}
                 <button
                   type="button"
                   onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
-                  className="flex items-center gap-2 text-slate-700 dark:text-zinc-200 hover:text-blue-600 dark:hover:text-blue-400 transition-colors group select-none cursor-pointer py-1"
+                  className="flex items-center gap-2 text-slate-800 dark:text-zinc-200 hover:text-blue-600 dark:hover:text-blue-400 transition-colors group select-none cursor-pointer py-1"
                   aria-label="Toggle Theme"
                   title="Toggle Light/Dark Theme"
                 >
@@ -1037,12 +1033,12 @@ export function Header() {
                     {!mounted ? (
                       <div className="size-4 rounded-full bg-slate-200 dark:bg-zinc-800 animate-pulse" />
                     ) : theme === 'dark' ? (
-                      <FaSun size={17} className="text-amber-400 group-hover:rotate-45 transition-transform" />
+                      <Sun size={19} strokeWidth={1.8} className="text-amber-400 group-hover:rotate-45 transition-transform" />
                     ) : (
-                      <FaMoon size={16} className="text-blue-600 group-hover:-rotate-12 transition-transform" />
+                      <Moon size={18} strokeWidth={1.8} className="text-blue-600 group-hover:-rotate-12 transition-transform" />
                     )}
                   </div>
-                  <span className="text-xs font-semibold">{mounted && theme === 'dark' ? 'Light' : 'Dark'}</span>
+                  <span className="hidden lg:inline text-[13px] font-medium">{mounted && theme === 'dark' ? 'Light' : 'Dark'}</span>
                 </button>
 
                 {/* C. Profile / Login */}
@@ -1052,12 +1048,12 @@ export function Header() {
                     onMouseLeave={() => setIsAccountMenuOpen(false)}
                   >
                     <DropdownMenu open={isAccountMenuOpen} onOpenChange={setIsAccountMenuOpen}>
-                      <DropdownMenuTrigger className="flex items-center gap-2 text-slate-700 dark:text-zinc-200 hover:text-blue-600 dark:hover:text-blue-400 transition-colors outline-none cursor-pointer select-none py-1">
-                        <FaUser size={16} className="text-blue-600 dark:text-blue-400" />
-                        <span className="text-xs font-semibold max-w-[100px] truncate" suppressHydrationWarning>
+                      <DropdownMenuTrigger className="flex items-center gap-1.5 text-slate-800 dark:text-zinc-200 hover:text-blue-600 dark:hover:text-blue-400 transition-colors outline-none cursor-pointer select-none py-1">
+                        <CircleUserRound size={19} strokeWidth={1.8} className="text-blue-600 dark:text-blue-400 shrink-0" />
+                        <span className="hidden lg:inline text-[13px] font-medium max-w-[100px] truncate" suppressHydrationWarning>
                           {user?.name ? user.name.split(' ')[0] : 'Profile'}
                         </span>
-                        <FaChevronDown size={9} className="text-slate-400" />
+                        <ChevronDown size={13} strokeWidth={1.8} className="hidden lg:inline text-slate-400" />
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="end" className="w-56 font-medium p-2 border-slate-200 dark:border-zinc-800 shadow-2xl rounded-2xl bg-white dark:bg-zinc-900 z-[100]">
                         <DropdownMenuGroup>
@@ -1113,26 +1109,28 @@ export function Header() {
                 ) : (
                   <Link
                     href="/auth"
-                    className="flex items-center gap-2 text-slate-700 dark:text-zinc-200 hover:text-blue-600 dark:hover:text-blue-400 transition-colors group select-none py-1"
+                    className="flex items-center gap-2 text-slate-800 dark:text-zinc-200 hover:text-blue-600 dark:hover:text-blue-400 transition-colors group select-none py-1"
+                    title="Profile"
                   >
-                    <FaUser size={16} className="text-blue-600 dark:text-blue-400 group-hover:scale-105 transition-transform" />
-                    <span className="text-xs font-semibold">Profile</span>
+                    <CircleUserRound size={19} strokeWidth={1.8} className="text-blue-600 dark:text-blue-400 group-hover:scale-105 transition-transform shrink-0" />
+                    <span className="hidden lg:inline text-[13px] font-medium">Profile</span>
                   </Link>
                 )}
 
                 {/* D. Shopping Cart */}
                 <Link
                   href="/cart"
-                  className="flex items-center gap-2 text-slate-700 dark:text-zinc-200 hover:text-blue-600 dark:hover:text-blue-400 transition-colors group select-none py-1"
+                  className="flex items-center gap-2 text-slate-800 dark:text-zinc-200 hover:text-blue-600 dark:hover:text-blue-400 transition-colors group select-none py-1"
                   aria-label="Shopping Cart"
+                  title="My Cart"
                 >
                   <div className="relative flex items-center justify-center">
-                    <FaBagShopping size={19} className="text-blue-600 dark:text-blue-400 group-hover:scale-110 transition-transform" />
-                    <span className="absolute -top-1.5 -right-2.5 grid min-w-4 h-4 px-1 place-items-center rounded-full bg-orange-500 text-[9px] font-black text-white leading-none shadow-xs">
+                    <ShoppingBag size={20} strokeWidth={1.8} className="text-blue-600 dark:text-blue-400 group-hover:scale-105 transition-transform" />
+                    <span className="absolute -top-1.5 -right-2 grid min-w-4 h-4 px-1 place-items-center rounded-full bg-orange-500 text-[9px] font-bold text-white leading-none shadow-xs">
                       {cartCount > 9 ? '9+' : cartCount}
                     </span>
                   </div>
-                  <span className="text-xs font-semibold">My Cart</span>
+                  <span className="hidden lg:inline text-[13px] font-medium whitespace-nowrap">My Cart</span>
                 </Link>
 
               </div>
@@ -1143,12 +1141,12 @@ export function Header() {
           {/* DESKTOP SECOND ROW – Category Navigation Bar & Independent Mega Menus */}
           {/* Note: overflow-visible on all parents ensures the mega menu is NEVER clipped */}
           <div
-            className="bg-white dark:bg-zinc-950 border-b border-slate-100 dark:border-zinc-800/80 relative z-40 overflow-visible"
+            className="bg-white dark:bg-zinc-950 relative z-40 overflow-visible"
             onMouseLeave={() => scheduleMenuClose(180)}
           >
-            <div className="mx-auto max-w-[1440px] px-4 sm:px-6 lg:px-8 xl:px-10 py-1 lg:py-1.5 flex items-center justify-between gap-3 lg:gap-6 overflow-visible relative">
+            <div className="mx-auto max-w-[1440px] px-4 sm:px-6 lg:px-8 xl:px-10 py-1.5 flex items-center justify-between gap-3 lg:gap-5 overflow-visible relative min-h-[42px]">
               
-              <div ref={categoryNavRef} className="flex items-center flex-wrap lg:flex-nowrap gap-1.5 overflow-visible min-w-0">
+              <div ref={categoryNavRef} className="flex items-center flex-wrap lg:flex-nowrap gap-1 lg:gap-2 xl:gap-4 overflow-visible min-w-0">
                 
                 {/* 1. All Categories Button with Independent Mega Menu Trigger */}
                 {activeCategories.length > 0 && (
@@ -1166,23 +1164,24 @@ export function Header() {
                             openMenu('all-categories')
                           }
                         }}
-                        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-bold transition-colors cursor-pointer select-none ${
+                        className={`flex items-center gap-1.5 px-2 lg:px-2.5 py-1.5 rounded-md text-[12.5px] lg:text-[13px] font-semibold transition-colors cursor-pointer select-none whitespace-nowrap ${
                           activeMenu === 'all-categories'
-                            ? 'text-blue-600 dark:text-blue-400 bg-blue-50/70 dark:bg-blue-950/40'
-                            : 'text-slate-800 dark:text-zinc-100 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-blue-50/70 dark:hover:bg-blue-950/40'
+                            ? 'text-blue-600 dark:text-blue-400'
+                            : 'text-slate-900 dark:text-zinc-100 hover:text-blue-600 dark:hover:text-blue-400'
                         }`}
                         aria-expanded={activeMenu === 'all-categories'}
                       >
                         <span>All Categories</span>
-                        <FaChevronDown
-                          size={9}
-                          className={`transition-transform duration-200 text-slate-400 ${activeMenu === 'all-categories' ? 'rotate-180 text-blue-600' : ''}`}
+                        <ChevronDown
+                          size={13}
+                          strokeWidth={1.8}
+                          className={`transition-transform duration-200 text-slate-500 dark:text-zinc-400 ${activeMenu === 'all-categories' ? 'rotate-180 text-blue-600 dark:text-blue-400' : ''}`}
                         />
                       </button>
                     </div>
 
                     {/* Vertical Divider */}
-                    <span className="h-4 w-px bg-slate-300 dark:bg-zinc-700 mx-2 shrink-0" />
+                    <span className="h-4 w-px bg-slate-300 dark:bg-zinc-700 mx-1 lg:mx-2 shrink-0" />
                   </>
                 )}
 
@@ -1211,10 +1210,10 @@ export function Header() {
                       <Link
                         href="/emi-eligibility"
                         onClick={() => setActiveMenu(null)}
-                        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition-colors select-none whitespace-nowrap ${
+                        className={`flex items-center gap-1 px-2 lg:px-2.5 py-1.5 rounded-md text-[12.5px] lg:text-[13px] font-medium transition-colors select-none whitespace-nowrap ${
                           pathname === '/emi-eligibility'
-                            ? 'text-blue-600 dark:text-blue-400 font-bold bg-blue-50/60 dark:bg-blue-950/40'
-                            : 'text-slate-700 dark:text-zinc-300 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-blue-50/70 dark:hover:bg-blue-950/30'
+                            ? 'text-blue-600 dark:text-blue-400 font-semibold'
+                            : 'text-slate-800 dark:text-zinc-200 hover:text-blue-600 dark:hover:text-blue-400'
                         }`}
                       >
                         <span>EMI Eligibility</span>
@@ -1246,12 +1245,10 @@ export function Header() {
                           <Link
                             href={`/shop?category=${cat.slug || encodeURIComponent(cat.name.toLowerCase())}`}
                             onClick={() => setActiveMenu(null)}
-                            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition-colors select-none whitespace-nowrap ${
-                              isItemActive
-                                ? 'text-blue-600 dark:text-blue-400 font-bold bg-blue-50/70 dark:bg-blue-950/40'
-                                : isPathActive
-                                  ? 'text-blue-600 dark:text-blue-400 font-bold bg-blue-50/60 dark:bg-blue-950/40'
-                                  : 'text-slate-700 dark:text-zinc-300 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-blue-50/70 dark:hover:bg-blue-950/30'
+                            className={`flex items-center gap-1 px-2 lg:px-2.5 py-1.5 rounded-md text-[12.5px] lg:text-[13px] font-medium transition-colors select-none whitespace-nowrap ${
+                              isItemActive || isPathActive
+                                ? 'text-blue-600 dark:text-blue-400 font-semibold'
+                                : 'text-slate-800 dark:text-zinc-200 hover:text-blue-600 dark:hover:text-blue-400'
                             }`}
                           >
                             <span>{cat.name}</span>
@@ -1269,12 +1266,13 @@ export function Header() {
                                   openMenu(cat.id)
                                 }
                               }}
-                              className="px-1 py-1.5 -ml-1 text-slate-400 hover:text-blue-600 transition-colors cursor-pointer"
+                              className="pr-1.5 py-1.5 -ml-1.5 text-slate-500 dark:text-zinc-400 hover:text-blue-600 dark:hover:text-blue-400 transition-colors cursor-pointer"
                               aria-label={`Toggle ${cat.name} mega menu`}
                             >
-                              <FaChevronDown
-                                size={9}
-                                className={`transition-transform duration-200 ${isItemActive ? 'rotate-180 text-blue-600' : ''}`}
+                              <ChevronDown
+                                size={13}
+                                strokeWidth={1.8}
+                                className={`transition-transform duration-200 ${isItemActive ? 'rotate-180 text-blue-600 dark:text-blue-400' : ''}`}
                               />
                             </button>
                           )}
@@ -1293,17 +1291,27 @@ export function Header() {
 
               </div>
 
-              {/* Animated Promotional Shop GIF on Far Right */}
+              {/* Compact Promotional "Shop Now" Sticker on Far Right (Poojara SPECIAL OFFER style in EMI Store colors) */}
               <Link
                 href="/shop"
-                className="shrink-0 hidden md:flex items-center justify-center select-none hover:scale-105 active:scale-95 transition-transform ml-2 lg:ml-4"
-                title="Special Offers & Shop"
+                className="shrink-0 hidden md:inline-flex items-center justify-center select-none group/sticker hover:scale-105 active:scale-95 transition-transform ml-2 lg:ml-4 py-0.5"
+                title="Shop Now"
+                aria-label="Shop Now"
               >
-                <img
-                  src="/shop-icon.gif"
-                  alt="Special Offers & Shop"
-                  className="w-[95px] md:w-[110px] lg:w-[120px] xl:w-[125px] h-[55px] md:h-[65px] lg:h-[70px] xl:h-[72px] object-contain shrink-0"
-                />
+                <span className="relative inline-flex flex-col items-center -rotate-3">
+                  {/* Subtle confetti accent dots */}
+                  <span className="pointer-events-none absolute -top-0.5 -left-1.5 size-1.5 rounded-full bg-orange-500" />
+                  <span className="pointer-events-none absolute top-1 -right-2 size-1 rounded-full bg-orange-400" />
+                  <span className="pointer-events-none absolute -bottom-1 -right-1.5 size-1.5 rounded-full bg-blue-600 dark:bg-blue-400" />
+                  {/* Top orange mini tag */}
+                  <span className="relative z-10 -mb-1 rounded-[3px] bg-orange-500 px-1.5 py-[1px] text-[7px] font-bold uppercase tracking-[0.14em] text-white leading-tight shadow-2xs">
+                    Hot Deals
+                  </span>
+                  {/* Main blue Shop Now ribbon */}
+                  <span className="relative rounded-[4px] bg-blue-600 group-hover/sticker:bg-blue-700 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-white leading-none shadow-xs ring-1 ring-white/25 whitespace-nowrap">
+                    Shop Now
+                  </span>
+                </span>
               </Link>
 
             </div>
@@ -1668,30 +1676,30 @@ export function Header() {
         <div className="md:hidden">
           
           {/* MOBILE FIRST ROW */}
-          <div className="px-4 py-2.5 flex items-center justify-between">
+          <div className="px-3.5 sm:px-4 py-2 flex items-center justify-between gap-2">
             
             {/* Left: Hamburger Icon + Logo */}
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(true)}
-                className="p-1.5 -ml-1.5 text-slate-800 dark:text-zinc-100 hover:bg-slate-100 dark:hover:bg-zinc-800 rounded-lg transition-colors cursor-pointer"
+                className="p-1.5 -ml-1.5 text-slate-800 dark:text-zinc-100 hover:bg-slate-100 dark:hover:bg-zinc-800 rounded-lg transition-colors cursor-pointer shrink-0"
                 aria-label="Open mobile navigation menu"
               >
-                <FaBars size={20} />
+                <Menu size={21} strokeWidth={2} />
               </button>
 
-              <Link href="/" className="flex items-center select-none" aria-label="Manoj Mobiles Home">
-                <img
-                  src="/logo.png"
+              <Link href="/" className="flex items-center select-none shrink-0" aria-label="Manoj Mobiles Home">
+                <BrandLogo
                   alt="Manoj Mobiles"
-                  className="h-8 w-auto object-contain dark:[filter:drop-shadow(0_0_1px_rgba(255,255,255,0.85))]"
+                  className="h-7 sm:h-8 w-auto object-contain"
+                  priority
                 />
               </Link>
             </div>
 
             {/* Right: Search + Wishlist + Cart Badge */}
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1 sm:gap-2 shrink-0">
               
               {/* Search Icon */}
               <button
@@ -1700,7 +1708,7 @@ export function Header() {
                 className="p-2 text-slate-800 dark:text-zinc-200 hover:text-blue-600 dark:hover:text-blue-400 active:scale-95 transition-transform cursor-pointer"
                 aria-label="Search products"
               >
-                <FaMagnifyingGlass size={18} />
+                <Search size={19} strokeWidth={1.9} />
               </button>
 
               {/* Wishlist Icon */}
@@ -1709,7 +1717,7 @@ export function Header() {
                 className="p-2 relative text-slate-800 dark:text-zinc-200 hover:text-blue-600 dark:hover:text-blue-400 active:scale-95 transition-transform"
                 aria-label="Wishlist"
               >
-                <FaHeart size={18} />
+                <Heart size={19} strokeWidth={1.9} className="text-blue-600 dark:text-blue-400" />
                 {wishlist?.length > 0 && (
                   <span className="absolute top-1.5 right-1.5 size-2 rounded-full bg-blue-600 ring-2 ring-white dark:ring-zinc-950" />
                 )}
@@ -1721,8 +1729,8 @@ export function Header() {
                 className="p-2 relative text-slate-800 dark:text-zinc-200 hover:text-blue-600 dark:hover:text-blue-400 active:scale-95 transition-transform"
                 aria-label="Cart"
               >
-                <FaBagShopping size={19} />
-                <span className="absolute top-0.5 right-0.5 grid min-w-4 h-4 px-1 place-items-center rounded-full bg-orange-500 text-[9px] font-black text-white leading-none shadow-xs">
+                <ShoppingBag size={19} strokeWidth={1.9} className="text-blue-600 dark:text-blue-400" />
+                <span className="absolute top-0.5 right-0.5 grid min-w-4 h-4 px-1 place-items-center rounded-full bg-orange-500 text-[9px] font-bold text-white leading-none shadow-xs">
                   {cartCount > 9 ? '9+' : cartCount}
                 </span>
               </Link>
@@ -1731,18 +1739,29 @@ export function Header() {
 
           </div>
 
-          {/* MOBILE SECOND ROW – Compact Delivery Location Strip */}
-          <div className="border-t border-slate-100 dark:border-zinc-800/80 bg-slate-50/70 dark:bg-zinc-900/60 px-4 py-2 flex items-center gap-2">
-            <FaLocationDot size={14} className={`text-blue-600 dark:text-blue-400 shrink-0 ${isDetectingLocation ? 'animate-pulse' : ''}`} />
-            <span className="text-xs text-slate-500 dark:text-zinc-400 shrink-0">Delivery to</span>
-            <button
-              type="button"
-              onClick={() => setIsLocationModalOpen(true)}
-              className="text-xs font-bold text-slate-900 dark:text-white underline decoration-slate-300 dark:decoration-zinc-700 underline-offset-2 hover:text-blue-600 dark:hover:text-blue-400 truncate text-left max-w-[240px] sm:max-w-[320px] cursor-pointer"
-              title={isDetectingLocation ? 'Detecting your location...' : pincode}
+          {/* MOBILE SECOND ROW – Compact Delivery Location Strip & Shop Now Badge */}
+          <div className="border-t border-slate-100 dark:border-zinc-800/80 bg-slate-50/80 dark:bg-zinc-900/60 px-3.5 sm:px-4 py-1.5 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 min-w-0 flex-1">
+              <MapPin size={15} strokeWidth={2} className={`text-orange-500 dark:text-orange-400 shrink-0 ${isDetectingLocation ? 'animate-pulse' : ''}`} />
+              <span className="text-[11px] font-normal text-slate-500 dark:text-zinc-400 shrink-0">Delivery to</span>
+              <button
+                type="button"
+                onClick={() => setIsLocationModalOpen(true)}
+                className="text-xs font-medium text-slate-900 dark:text-white underline decoration-slate-400 dark:decoration-zinc-600 underline-offset-2 hover:text-blue-600 dark:hover:text-blue-400 truncate text-left min-w-0 cursor-pointer"
+                title={isDetectingLocation ? 'Detecting your location...' : pincode}
+              >
+                {isDetectingLocation ? 'Detecting...' : pincode}
+              </button>
+            </div>
+
+            <Link
+              href="/shop"
+              className="shrink-0 inline-flex items-center gap-1 rounded-[4px] bg-blue-600 hover:bg-blue-700 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white shadow-2xs -rotate-1"
+              aria-label="Shop Now"
             >
-              {isDetectingLocation ? 'Detecting your location...' : pincode}
-            </button>
+              <span className="size-1.5 rounded-full bg-orange-400 shrink-0" />
+              <span>Shop Now</span>
+            </Link>
           </div>
 
         </div>
@@ -1792,10 +1811,9 @@ export function Header() {
                 className="flex items-center text-left group select-none"
                 aria-label="Manoj Mobiles Home"
               >
-                <img
-                  src="/logo.png"
+                <BrandLogo
                   alt="Manoj Mobiles"
-                  className="h-8 w-auto object-contain shrink-0 dark:[filter:drop-shadow(0_0_1px_rgba(255,255,255,0.85))]"
+                  className="h-8 w-auto object-contain shrink-0"
                 />
               </Link>
               <button

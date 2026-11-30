@@ -6,6 +6,7 @@ import { usePathname } from 'next/navigation'
 import { FaPhone, FaEnvelope, FaLocationDot, FaShieldHalved, FaRotateLeft, FaCreditCard, FaTruckFast } from 'react-icons/fa6'
 import { apiClient } from '@/lib/apiClient'
 import type { StoreSettingResponseDTO } from '@/lib/types'
+import { BrandLogo } from '@/components/brand-logo'
 
 export function Footer() {
   const pathname = usePathname()
@@ -118,10 +119,9 @@ export function Footer() {
           {/* Brand Col */}
           <div className="pr-0 lg:pr-8">
             <Link href="/" className="flex items-center gap-3 mb-4">
-              <img
-                src="/logo.png"
+              <BrandLogo
                 alt="EMIStore"
-                className="h-9 sm:h-10 w-auto object-contain shrink-0 dark:[filter:drop-shadow(0_0_1px_rgba(255,255,255,0.85))]"
+                className="h-9 sm:h-10 w-auto object-contain shrink-0"
               />
             </Link>
             <p className="text-xs font-bold uppercase tracking-wider text-blue-600 dark:text-blue-400 mb-2">
