@@ -17,11 +17,12 @@ import {
   FaLocationCrosshairs,
   FaMapLocationDot,
   FaUser,
+  FaTruckFast,
 } from 'react-icons/fa6'
 import { useStore } from '@/components/store-provider'
 import { useAuth } from '@/lib/auth-context'
 import { apiClient, formatINR } from '@/lib/apiClient'
-import type { AddressResponseDTO } from '@/lib/types'
+import type { AddressResponseDTO, StoreSettingResponseDTO } from '@/lib/types'
 import { buildCombinedAddressLine, type StoredAddressProfile } from '@/lib/invoiceCalculator'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog'
 
@@ -67,6 +68,9 @@ export default function CheckoutPage() {
   const [checkingPincode, setCheckingPincode] = useState(false)
   const [placingOrder, setPlacingOrder] = useState(false)
   const [creatingAddress, setCreatingAddress] = useState(false)
+  const [storeSettings, setStoreSettings] = useState<StoreSettingResponseDTO | null>(null)
+  const [deliveryCharge, setDeliveryCharge] = useState<number>(0)
+  const [deliveryDaysLabel, setDeliveryDaysLabel] = useState<string>('3–5 Business Days')
 
   useEffect(() => {
     if (!authLoading && !isAuthenticated) {
@@ -147,6 +151,52 @@ export default function CheckoutPage() {
     cart?.cartTotal ||
     cart?.items.reduce((acc, item) => acc + (item.subtotal || item.currentPrice * item.qty), 0) ||
     0
+
+  // Fetch Store Settings once to compute standard courier delivery charge & ETA fallback
+  useEffect(() => {
+    apiClient
+      .getPublicStoreSettings()
+      .then((res) => {
+        if (res.data?.data) {
+          setStoreSettings(res.data.data)
+        }
+      })
+      .catch(() => {})
+  }, [])
+
+  // Compute standard courier delivery fee whenever settings, address, or subtotal changes
+  useEffect(() => {
+    const threshold = Number(storeSettings?.freeDeliveryThreshold ?? 0)
+    const fallbackStdCharge = Number(storeSettings?.standardDeliveryCharge ?? 0)
+    const computedFallback = threshold > 0 && subtotal >= threshold ? 0 : fallbackStdCharge
+    const stdDays = Number(storeSettings?.standardEstimatedDays ?? 5)
+    setDeliveryDaysLabel(stdDays > 2 ? `${Math.max(1, stdDays - 2)}–${stdDays} Business Days` : '3–5 Business Days')
+    setDeliveryCharge(computedFallback)
+
+    if (!isAuthenticated || !selectedAddressId) return
+
+    let cancelled = false
+    apiClient
+      .getUserDeliveryOptions(selectedAddressId, subtotal > 0 ? subtotal : undefined)
+      .then((res) => {
+        if (cancelled) return
+        const standardOpt = res.data?.data?.options?.find((o) => o.type === 'STANDARD')
+        if (standardOpt && typeof standardOpt.deliveryCharge === 'number') {
+          setDeliveryCharge(standardOpt.deliveryCharge)
+          if (standardOpt.estimatedDays && standardOpt.estimatedDays > 0) {
+            const maxD = Math.max(3, standardOpt.estimatedDays)
+            setDeliveryDaysLabel(`${Math.max(1, maxD - 2)}–${maxD} Business Days`)
+          }
+        }
+      })
+      .catch(() => {})
+
+    return () => {
+      cancelled = true
+    }
+  }, [isAuthenticated, selectedAddressId, subtotal, storeSettings])
+
+  const grandTotal = subtotal + deliveryCharge
 
   const handleUseCurrentLocation = () => {
     if (typeof navigator === 'undefined' || !navigator.geolocation) {
@@ -363,6 +413,7 @@ export default function CheckoutPage() {
       const res = await apiClient.placeOrder({
         addressId: selectedAddressId,
         paymentMethod: 'ONLINE',
+        deliveryType: 'STANDARD',
         returnUrl: `${window.location.origin}/payment/callback`,
       })
       const order = res.data.data
@@ -802,12 +853,32 @@ export default function CheckoutPage() {
                   className="overflow-hidden"
                 >
                   <div className="px-6 pb-6 pt-2">
+                    {/* Standard Courier Delivery Banner (No Hyperlocal/Standard Selector) */}
+                    <div className="mb-5 rounded-2xl border border-blue-200/80 dark:border-zinc-700 bg-blue-50/70 dark:bg-zinc-800/70 p-4 flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="grid size-10 shrink-0 place-items-center rounded-xl bg-blue-600/10 text-blue-600 dark:bg-zinc-900 dark:text-zinc-100">
+                          <FaTruckFast size={18} />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-sm font-bold text-foreground">
+                            Standard Courier Delivery ({deliveryDaysLabel}) —{' '}
+                            <span className={deliveryCharge === 0 ? 'text-emerald-600 dark:text-emerald-400' : ''}>
+                              {deliveryCharge === 0 ? 'Free' : formatINR(deliveryCharge)}
+                            </span>
+                          </p>
+                          <p className="text-xs text-muted-foreground font-medium mt-0.5">
+                            Insured pan-India shipping via verified courier partners
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+
                     <div className="grid gap-4">
                       {[
                         {
                           id: 'ONLINE' as const,
-                          label: 'Pay Online',
-                          desc: 'Cards, UPI, Wallets via Pine Labs',
+                          label: 'Online Payment (UPI, Cards, Wallets, NetBanking)',
+                          desc: 'Instant verification & automatic refund protection powered by Pine Labs',
                           icon: FaCreditCard,
                         },
                       ].map((method) => {
@@ -908,16 +979,20 @@ export default function CheckoutPage() {
                 <span>{formatINR(subtotal)}</span>
               </div>
               <div className="flex justify-between items-center text-muted-foreground font-semibold">
-                <span>Delivery</span>
-                <span className="text-emerald-600 dark:text-emerald-400 font-bold bg-emerald-500/10 px-2 py-0.5 rounded-md">
-                  FREE
-                </span>
+                <span>Standard Courier Delivery ({deliveryDaysLabel})</span>
+                {deliveryCharge === 0 ? (
+                  <span className="text-emerald-600 dark:text-emerald-400 font-bold bg-emerald-500/10 px-2 py-0.5 rounded-md">
+                    Free
+                  </span>
+                ) : (
+                  <span className="font-bold text-foreground">{formatINR(deliveryCharge)}</span>
+                )}
               </div>
             </div>
 
             <div className="mt-6 flex items-center justify-between border-t border-border/50 pt-6 text-xl font-black">
               <span>Total</span>
-              <span className="text-primary">{formatINR(subtotal)}</span>
+              <span className="text-primary">{formatINR(grandTotal)}</span>
             </div>
 
             <button
@@ -929,11 +1004,11 @@ export default function CheckoutPage() {
               {placingOrder ? (
                 <>
                   <span className="size-5 animate-spin rounded-full border-2 border-primary-foreground border-t-transparent" />
-                  Processing...
+                  Redirecting to Pine Labs...
                 </>
               ) : (
                 <>
-                  Pay Now <FaCircleCheck size={20} />
+                  Pay {formatINR(grandTotal)} Online <FaCircleCheck size={20} />
                 </>
               )}
             </button>

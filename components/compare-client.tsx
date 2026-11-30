@@ -396,11 +396,8 @@ export function CompareClient() {
                   getValue: (p: ComparedProduct) => p.isReturnable ? 'Available on Exchange' : 'Not Available'
                 },
                 {
-                  label: 'Cash On Delivery',
-                  getValue: (p: ComparedProduct) => {
-                    const v = p.variants?.find(v => v.id === p.comparedVariantId) || p.variants?.[0]
-                    return v?.codAvailable ? 'Available' : 'Not Available'
-                  }
+                  label: 'Payment Options',
+                  getValue: () => 'Online (UPI, Cards, Wallets)'
                 },
                 {
                   label: 'Warranty',

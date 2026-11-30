@@ -25,6 +25,8 @@ import {
 import { downloadInvoicePdf } from '@/lib/invoicePdf'
 import { InvoicePreviewModal, InvoiceDocumentSheet, printInvoiceSheet } from '@/components/orders/invoice-preview-modal'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog'
+import { getAdminPaymentStatusBadge, getPgTransactionId } from '@/lib/orderStatusDisplay'
 import TrackingTimeline from '@/components/ui/order-history'
 import { HyperlocalTracker } from '@/components/order/HyperlocalTracker'
 import { StandardTracker } from '@/components/order/StandardTracker'
@@ -83,6 +85,10 @@ export default function AdminOrderDetailsPage() {
   const [downloadingPdf, setDownloadingPdf] = useState(false)
   const [showInvoicePreview, setShowInvoicePreview] = useState(false)
   const [copiedContactField, setCopiedContactField] = useState<string | null>(null)
+  const [showCancelDialog, setShowCancelDialog] = useState(false)
+  const [cancelRemarks, setCancelRemarks] = useState('')
+  const [refundActionLoading, setRefundActionLoading] = useState<'sync' | 'retry' | null>(null)
+  const [refundNotice, setRefundNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
 
   useEffect(() => {
     fetchOrder()
@@ -226,17 +232,77 @@ export default function AdminOrderDetailsPage() {
     })
   }, [])
 
-  const handleUpdateStatus = async (status: string) => {
-    if (!order) return;
+  const handleUpdateStatus = async (status: string, remarks?: string) => {
+    if (!order) return
     setUpdatingStatus(true)
     try {
-      await apiClient.updateAdminOrderStatus(order.id, { status })
-      setOrder(prev => prev ? { ...prev, orderStatus: status as any } : null)
-    } catch (e) {
+      const res = await apiClient.updateAdminOrderStatus(order.id, { status, remarks })
+      if (res.data?.data) {
+        setOrder(res.data.data)
+      } else {
+        setOrder((prev) => (prev ? { ...prev, orderStatus: status as any } : null))
+      }
+      if (status === 'CANCELLED') {
+        await fetchOrder()
+      }
+    } catch (e: any) {
       console.error('Failed to update status', e)
-      alert('Failed to update order status.')
+      alert(e?.response?.data?.message || 'Failed to update order status.')
     } finally {
       setUpdatingStatus(false)
+    }
+  }
+
+  const handleConfirmAdminCancel = async () => {
+    if (!order) return
+    await handleUpdateStatus('CANCELLED', cancelRemarks.trim() || undefined)
+    setShowCancelDialog(false)
+    setCancelRemarks('')
+  }
+
+  const handleSyncRefund = async () => {
+    if (!order) return
+    setRefundActionLoading('sync')
+    setRefundNotice(null)
+    try {
+      const res = await apiClient.syncAdminOrderRefund(order.id)
+      const updated = (res.data as any)?.data
+      if (updated) setOrder(updated)
+      else await fetchOrder()
+      setRefundNotice({
+        type: 'success',
+        text: `Refund status synced (${updated?.paymentStatus || 'Updated'}).`,
+      })
+    } catch (err: any) {
+      setRefundNotice({
+        type: 'error',
+        text: err?.response?.data?.message || 'Failed to sync refund status with Pine Labs.',
+      })
+    } finally {
+      setRefundActionLoading(null)
+    }
+  }
+
+  const handleRetryRefund = async () => {
+    if (!order) return
+    setRefundActionLoading('retry')
+    setRefundNotice(null)
+    try {
+      const res = await apiClient.retryAdminOrderRefund(order.id)
+      const updated = (res.data as any)?.data
+      if (updated) setOrder(updated)
+      else await fetchOrder()
+      setRefundNotice({
+        type: 'success',
+        text: 'Refund retry submitted to Pine Labs.',
+      })
+    } catch (err: any) {
+      setRefundNotice({
+        type: 'error',
+        text: err?.response?.data?.message || 'Failed to retry refund with Pine Labs.',
+      })
+    } finally {
+      setRefundActionLoading(null)
     }
   }
 
@@ -613,13 +679,10 @@ export default function AdminOrderDetailsPage() {
             <FaPrint size={12} /> Print
           </button>
 
-          {order.orderStatus !== 'CANCELLED' && order.orderStatus !== 'DELIVERED' && (
+          {order.orderStatus !== 'CANCELLED' && order.orderStatus !== 'DELIVERED' && order.orderStatus !== 'PAYMENT_FAILED' && (
             <button
-              onClick={() => {
-                if (confirm('Are you sure you want to cancel this order? This action cannot be undone.')) {
-                  handleUpdateStatus('CANCELLED')
-                }
-              }}
+              type="button"
+              onClick={() => setShowCancelDialog(true)}
               disabled={updatingStatus}
               className="text-xs sm:text-sm font-bold bg-destructive/10 text-destructive hover:bg-destructive/20 px-4 py-2.5 rounded-xl transition-colors disabled:opacity-50"
             >
@@ -1120,6 +1183,11 @@ export default function AdminOrderDetailsPage() {
                   order.orderStatus === 'CONFIRMED' ||
                   order.orderStatus === 'PACKED') ? (
                   <div className="space-y-3.5">
+                    {order.paymentMethod !== 'COD' && order.paymentStatus !== 'SUCCESS' && (
+                      <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] font-bold text-amber-800 dark:text-amber-300">
+                        Payment status is {order.paymentStatus}. Confirm payment is SUCCESS before shipping.
+                      </div>
+                    )}
                     <p className="text-xs text-muted-foreground font-medium leading-relaxed">
                       Dispatch package with Shiprocket. Check real-time serviceability and rates for pincode{' '}
                       <span className="font-mono font-bold text-foreground">{order.address?.pincode || 'N/A'}</span>.
@@ -1454,22 +1522,139 @@ export default function AdminOrderDetailsPage() {
             <div className="space-y-4">
               <div>
                 <p className="text-xs font-bold text-muted-foreground uppercase tracking-wider mb-1.5">Method</p>
-                <p className="font-bold text-sm bg-slate-50 dark:bg-zinc-800 px-3 py-2 rounded-lg">{order.paymentMethod === 'COD' ? 'Cash on Delivery' : 'Online Payment'}</p>
+                <p className="font-bold text-sm bg-slate-50 dark:bg-zinc-800 px-3 py-2 rounded-lg">
+                  {order.paymentMethod === 'COD' ? 'Cash on Delivery' : 'Online Payment (Pine Labs)'}
+                </p>
               </div>
               <div>
-                <p className="text-xs font-bold text-muted-foreground uppercase tracking-wider mb-1.5">Status</p>
-                <span className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-bold ${order.paymentStatus === 'SUCCESS' ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-400' :
-                    order.paymentStatus === 'FAILED' ? 'bg-destructive/10 text-destructive' :
-                      'bg-amber-50 text-amber-700 dark:bg-amber-500/20 dark:text-amber-400'
-                  }`}>
-                  {order.paymentStatus === 'SUCCESS' ? <FaCircleCheck /> : order.paymentStatus === 'FAILED' ? <FaTriangleExclamation /> : <FaClock />}
-                  {order.paymentStatus}
-                </span>
+                <p className="text-xs font-bold text-muted-foreground uppercase tracking-wider mb-1.5">Payment Status</p>
+                {(() => {
+                  const pBadge = getAdminPaymentStatusBadge(order.paymentStatus)
+                  return (
+                    <span className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-black tracking-wide ${pBadge.className}`}>
+                      {order.paymentStatus === 'SUCCESS' || order.paymentStatus === 'REFUNDED' ? (
+                        <FaCircleCheck />
+                      ) : order.paymentStatus === 'FAILED' || order.paymentStatus === 'REFUND_FAILED' ? (
+                        <FaTriangleExclamation />
+                      ) : (
+                        <FaClock />
+                      )}
+                      {pBadge.label}
+                    </span>
+                  )
+                })()}
               </div>
               <div>
-                <p className="text-xs font-bold text-muted-foreground uppercase tracking-wider mb-1.5">Transaction ID</p>
-                <p className="font-mono text-sm break-all bg-slate-50 dark:bg-zinc-800 p-2.5 rounded-lg font-medium">{order.txnId || 'Not Available'}</p>
+                <p className="text-xs font-bold text-muted-foreground uppercase tracking-wider mb-1.5">
+                  PG Transaction ID
+                </p>
+                {(() => {
+                  const pgTxn = getPgTransactionId(order)
+                  return (
+                    <div className="flex items-center justify-between gap-2 bg-slate-50 dark:bg-zinc-800 p-2.5 rounded-lg">
+                      <p className="font-mono text-xs break-all font-semibold text-foreground">
+                        {pgTxn || 'Not Available'}
+                      </p>
+                      {pgTxn && (
+                        <button
+                          type="button"
+                          onClick={() => handleCopyValue('pgTransactionId', pgTxn)}
+                          className="shrink-0 p-1.5 rounded-md hover:bg-background text-muted-foreground hover:text-foreground transition-colors"
+                          title="Copy PG Transaction ID"
+                        >
+                          {copiedContactField === 'pgTransactionId' ? (
+                            <FaCircleCheck size={12} className="text-emerald-600" />
+                          ) : (
+                            <FaCopy size={11} />
+                          )}
+                        </button>
+                      )}
+                    </div>
+                  )
+                })()}
               </div>
+
+              {(order.refundId || ['REFUND_PENDING', 'REFUNDED', 'REFUND_FAILED'].includes(order.paymentStatus)) && (
+                <div className="space-y-3 pt-2 border-t border-border/60">
+                  <div>
+                    <p className="text-xs font-bold text-muted-foreground uppercase tracking-wider mb-1.5">
+                      Refund ID
+                    </p>
+                    <div className="flex items-center justify-between gap-2 bg-slate-50 dark:bg-zinc-800 p-2.5 rounded-lg">
+                      <p className="font-mono text-xs break-all font-semibold text-foreground">
+                        {order.refundId || 'Not Assigned Yet'}
+                      </p>
+                      {order.refundId && (
+                        <button
+                          type="button"
+                          onClick={() => handleCopyValue('refundId', order.refundId!)}
+                          className="shrink-0 p-1.5 rounded-md hover:bg-background text-muted-foreground hover:text-foreground transition-colors"
+                          title="Copy Refund ID"
+                        >
+                          {copiedContactField === 'refundId' ? (
+                            <FaCircleCheck size={12} className="text-emerald-600" />
+                          ) : (
+                            <FaCopy size={11} />
+                          )}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {order.refundAmount != null && (
+                    <div className="flex items-center justify-between text-xs bg-slate-50 dark:bg-zinc-800 px-3 py-2 rounded-lg">
+                      <span className="font-bold text-muted-foreground uppercase">Refund Amount</span>
+                      <span className="font-black text-foreground">{formatINR(order.refundAmount)}</span>
+                    </div>
+                  )}
+
+                  {order.refundedAt && (
+                    <div className="flex items-center justify-between text-xs bg-slate-50 dark:bg-zinc-800 px-3 py-2 rounded-lg">
+                      <span className="font-bold text-muted-foreground uppercase">Refunded At</span>
+                      <span className="font-semibold text-foreground">
+                        {new Date(order.refundedAt).toLocaleString('en-IN')}
+                      </span>
+                    </div>
+                  )}
+
+                  {order.paymentStatus === 'REFUND_PENDING' && (
+                    <button
+                      type="button"
+                      onClick={handleSyncRefund}
+                      disabled={refundActionLoading !== null}
+                      className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white dark:bg-white dark:hover:bg-zinc-200 dark:text-zinc-950 font-bold py-2.5 text-xs transition-colors disabled:opacity-50"
+                    >
+                      <FaRotate size={11} className={refundActionLoading === 'sync' ? 'animate-spin' : ''} />
+                      {refundActionLoading === 'sync' ? 'Syncing Refund Status...' : 'Sync Refund Status'}
+                    </button>
+                  )}
+
+                  {order.paymentStatus === 'REFUND_FAILED' && (
+                    <button
+                      type="button"
+                      onClick={handleRetryRefund}
+                      disabled={refundActionLoading !== null}
+                      className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold py-2.5 text-xs transition-colors disabled:opacity-50"
+                    >
+                      <FaRotate size={11} className={refundActionLoading === 'retry' ? 'animate-spin' : ''} />
+                      {refundActionLoading === 'retry' ? 'Retrying Refund...' : 'Retry Refund'}
+                    </button>
+                  )}
+
+                  {refundNotice && (
+                    <div
+                      className={`rounded-xl px-3 py-2 text-xs font-bold ${
+                        refundNotice.type === 'success'
+                          ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                          : 'bg-destructive/10 text-destructive'
+                      }`}
+                    >
+                      {refundNotice.text}
+                    </div>
+                  )}
+                </div>
+              )}
+
               <div>
                 <p className="text-xs font-bold text-muted-foreground uppercase tracking-wider mb-1.5">Payment Date</p>
                 <p className="text-sm font-semibold bg-slate-50 dark:bg-zinc-800 px-3 py-2 rounded-lg">
@@ -1620,6 +1805,83 @@ export default function AdminOrderDetailsPage() {
         onClose={() => setShowInvoicePreview(false)}
         invoice={activeInvoice}
       />
+
+      {/* Admin Cancel Confirmation Dialog */}
+      <Dialog open={showCancelDialog} onOpenChange={setShowCancelDialog}>
+        <DialogContent className="sm:max-w-md p-6 rounded-3xl">
+          <DialogHeader>
+            <DialogTitle className="text-xl font-black text-foreground">
+              Cancel Order #{order.orderNumber}
+            </DialogTitle>
+            <DialogDescription className="text-sm text-muted-foreground font-medium">
+              Review the financial and inventory impact before cancelling this order.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4 pt-2">
+            {order.paymentStatus === 'SUCCESS' ? (
+              <div className="rounded-2xl border border-amber-500/40 bg-amber-500/10 p-4 text-xs sm:text-sm space-y-1.5">
+                <p className="font-black text-amber-800 dark:text-amber-300">
+                  Paid Order — Automatic Pine Labs Refund
+                </p>
+                <p className="text-foreground font-medium leading-relaxed">
+                  Cancelling this paid order will trigger an automatic refund of{' '}
+                  <strong>{formatINR(order.totalAmount)}</strong> via Pine Labs and restock inventory.
+                </p>
+              </div>
+            ) : (
+              <div className="rounded-2xl border border-border bg-muted/40 p-4 text-xs sm:text-sm space-y-1">
+                <p className="font-bold text-foreground">
+                  Unpaid Order ({order.paymentStatus})
+                </p>
+                <p className="text-muted-foreground leading-relaxed">
+                  Cancelling this order will close it immediately and release any reserved inventory.
+                </p>
+              </div>
+            )}
+
+            <div className="space-y-1.5">
+              <label className="block text-xs font-bold text-muted-foreground uppercase tracking-wider">
+                Admin Remarks (Optional)
+              </label>
+              <input
+                type="text"
+                value={cancelRemarks}
+                onChange={(e) => setCancelRemarks(e.target.value)}
+                placeholder="Reason for cancelling order..."
+                className="w-full rounded-xl border border-border bg-background px-3.5 py-2.5 text-sm font-medium outline-none focus:border-primary"
+              />
+            </div>
+
+            <div className="flex flex-col-reverse sm:flex-row gap-2.5 pt-2">
+              <button
+                type="button"
+                onClick={() => setShowCancelDialog(false)}
+                disabled={updatingStatus}
+                className="flex-1 rounded-xl border border-border bg-background px-4 py-2.5 text-sm font-bold text-foreground hover:bg-muted transition-colors disabled:opacity-50"
+              >
+                Keep Order
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmAdminCancel}
+                disabled={updatingStatus}
+                className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-destructive hover:bg-destructive/90 px-4 py-2.5 text-sm font-bold text-white transition-colors disabled:opacity-50"
+              >
+                {updatingStatus ? (
+                  <>
+                    <FaSpinner size={12} className="animate-spin" /> Cancelling...
+                  </>
+                ) : order.paymentStatus === 'SUCCESS' ? (
+                  'Cancel & Trigger Refund'
+                ) : (
+                  'Confirm Cancel'
+                )}
+              </button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

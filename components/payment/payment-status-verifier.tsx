@@ -6,6 +6,7 @@ import Link from 'next/link'
 import Cookies from 'js-cookie'
 import {
   FaArrowRight,
+  FaBan,
   FaBoxOpen,
   FaCircleCheck,
   FaCircleXmark,
@@ -21,6 +22,7 @@ import {
 import { apiClient, formatINR } from '@/lib/apiClient'
 import { useAuth } from '@/lib/auth-context'
 import { useStore } from '@/components/store-provider'
+import { CancelOrderModal } from '@/components/orders/cancel-order-modal'
 import type { OrderResponseDTO } from '@/lib/types'
 
 export const PENDING_PAYMENT_ORDER_KEY = 'pendingPaymentOrderId'
@@ -33,6 +35,7 @@ type VerificationPhase =
   | 'confirmed'
   | 'pending'
   | 'failed'
+  | 'cancelled'
   | 'error'
   | 'auth_required'
   | 'missing'
@@ -42,7 +45,9 @@ interface PaymentVerifyPayload extends Partial<OrderResponseDTO> {
   message?: string
 }
 
-function classifyPaymentOutcome(data: PaymentVerifyPayload | null | undefined): 'SUCCESS' | 'PENDING' | 'FAILED' {
+function classifyPaymentOutcome(
+  data: PaymentVerifyPayload | null | undefined
+): 'SUCCESS' | 'PENDING' | 'FAILED' {
   const paymentStatus = String(data?.paymentStatus || '').toUpperCase()
   const orderStatus = String(data?.orderStatus || '').toUpperCase()
 
@@ -90,6 +95,7 @@ export function PaymentStatusVerifier({ orderIdFromRoute }: PaymentStatusVerifie
   const [pollAttempt, setPollAttempt] = useState(0)
   const [autoPolling, setAutoPolling] = useState(false)
   const [retryingPayment, setRetryingPayment] = useState(false)
+  const [showCancelModal, setShowCancelModal] = useState(false)
   const [errorMessage, setErrorMessage] = useState('')
   const [runNonce, setRunNonce] = useState(0)
 
@@ -106,7 +112,6 @@ export function PaymentStatusVerifier({ orderIdFromRoute }: PaymentStatusVerifie
     showToastRef.current = showToast
   }, [showToast])
 
-  // Resolve orderId once query/route/sessionStorage are available in browser
   useEffect(() => {
     const queryOrderId = searchParams.get('orderId')?.trim() || ''
     const merchantRef = searchParams.get('merchant_order_reference')?.trim() || ''
@@ -118,7 +123,6 @@ export function PaymentStatusVerifier({ orderIdFromRoute }: PaymentStatusVerifie
           ''
         : ''
 
-    // Prefer route param / explicit orderId / sessionStorage pendingPaymentOrderId over gateway order_id
     const targetId =
       orderIdFromRoute?.trim() ||
       queryOrderId ||
@@ -151,7 +155,8 @@ export function PaymentStatusVerifier({ orderIdFromRoute }: PaymentStatusVerifie
 
     const hasToken =
       isAuthenticated ||
-      (typeof window !== 'undefined' && Boolean(Cookies.get('accessToken') || Cookies.get('refreshToken')))
+      (typeof window !== 'undefined' &&
+        Boolean(Cookies.get('accessToken') || Cookies.get('refreshToken')))
 
     if (!hasToken) {
       setPhase('auth_required')
@@ -195,7 +200,7 @@ export function PaymentStatusVerifier({ orderIdFromRoute }: PaymentStatusVerifie
             paymentSnapshot: {
               method: data.paymentMethod,
               status: data.paymentStatus,
-              txnId: data.txnId,
+              txnId: data.pgTransactionId || data.txnId,
               paidAt: data.paidAt,
             },
           }),
@@ -231,7 +236,7 @@ export function PaymentStatusVerifier({ orderIdFromRoute }: PaymentStatusVerifie
           return
         }
 
-        // PENDING / PLACED: Poll verify-payment every 3 seconds up to 3 times
+        // PLACED + PENDING: Keep loader/polling screen active every 3 seconds (up to 3 times)
         setPhase('pending')
         setAutoPolling(true)
 
@@ -271,7 +276,6 @@ export function PaymentStatusVerifier({ orderIdFromRoute }: PaymentStatusVerifie
               setPhase('auth_required')
               return
             }
-            // Stop auto-polling on transient API error; keep Retry Payment available
             setAutoPolling(false)
             setErrorMessage(
               pollErr?.response?.data?.message || 'Unable to reach payment gateway right now.'
@@ -306,7 +310,7 @@ export function PaymentStatusVerifier({ orderIdFromRoute }: PaymentStatusVerifie
     }
   }, [authLoading, orderIdResolved, isAuthenticated, resolvedOrderId, runNonce, clearPendingTimer])
 
-  const handleRetryPayment = async () => {
+  const handleCompletePendingPayment = async () => {
     if (!resolvedOrderId) return
     cancelledRef.current = true
     clearPendingTimer()
@@ -329,7 +333,6 @@ export function PaymentStatusVerifier({ orderIdFromRoute }: PaymentStatusVerifie
         return
       }
 
-      // Fallback: if retry returned already-settled order without paymentUrl, re-verify
       if (classifyPaymentOutcome(payload) === 'SUCCESS') {
         clearPendingSessionOrderId()
         await clearCartRef.current()
@@ -361,15 +364,19 @@ export function PaymentStatusVerifier({ orderIdFromRoute }: PaymentStatusVerifie
   const effectiveId = order?.id || order?.orderId || resolvedOrderId || ''
   const trackingHref = effectiveId ? `/orders/${effectiveId}/tracking` : '/account/orders'
   const orderDetailHref = effectiveId ? `/account/orders/${effectiveId}` : '/account/orders'
+  const pgTxnId = order?.pgTransactionId || order?.txnId || null
 
   const loginRedirectUrl = (() => {
     const base = pathname || '/payment/callback'
-    const query = resolvedOrderId && !orderIdFromRoute ? `?orderId=${encodeURIComponent(resolvedOrderId)}` : ''
+    const query =
+      resolvedOrderId && !orderIdFromRoute
+        ? `?orderId=${encodeURIComponent(resolvedOrderId)}`
+        : ''
     return `/auth?redirect=${encodeURIComponent(`${base}${query}`)}`
   })()
 
-  // 1. Loading Spinner ("Verifying your payment with Pine Labs...")
-  if (authLoading || !orderIdResolved || phase === 'loading') {
+  // State 1: Loading / Auto-Polling Loader ("Verifying your payment with Pine Labs...")
+  if (authLoading || !orderIdResolved || phase === 'loading' || (phase === 'pending' && autoPolling)) {
     return (
       <div className="mx-auto flex min-h-[68vh] max-w-xl flex-col items-center justify-center px-4 py-12 text-center">
         <div className="w-full rounded-3xl border border-border bg-card p-8 sm:p-10 shadow-sm">
@@ -377,20 +384,24 @@ export function PaymentStatusVerifier({ orderIdFromRoute }: PaymentStatusVerifie
             <FaSpinner size={34} className="animate-spin" />
           </div>
           <h1 className="text-2xl font-black tracking-tight text-foreground">
-            Verifying your payment with Pine Labs...
+            {phase === 'pending' && autoPolling
+              ? 'Confirming your payment with Pine Labs...'
+              : 'Verifying your payment with Pine Labs...'}
           </h1>
           <p className="mt-2.5 text-sm font-medium text-muted-foreground leading-relaxed">
-            Please wait while we securely confirm your transaction. Do not close or refresh this page.
+            {phase === 'pending' && autoPolling
+              ? `Pine Labs is finalizing your transaction. Automatically checking (${pollAttempt} of ${MAX_PENDING_POLLS})...`
+              : 'Please wait while we securely confirm your transaction. Do not close or refresh this page.'}
           </p>
           <div className="mt-6 inline-flex items-center gap-2 rounded-full border border-border bg-muted/40 px-4 py-1.5 text-xs font-semibold text-muted-foreground">
-            <FaLock size={11} /> Encrypted Verification
+            <FaLock size={11} /> Encrypted Pine Labs Verification
           </div>
         </div>
       </div>
     )
   }
 
-  // 2. Missing Order ID
+  // Missing Order ID
   if (phase === 'missing') {
     return (
       <div className="mx-auto flex min-h-[68vh] max-w-xl flex-col items-center justify-center px-4 py-12 text-center">
@@ -400,7 +411,7 @@ export function PaymentStatusVerifier({ orderIdFromRoute }: PaymentStatusVerifie
           </div>
           <h1 className="text-2xl font-black tracking-tight text-foreground">No Pending Payment Found</h1>
           <p className="mt-2 text-sm text-muted-foreground">
-            We couldn&apos;t find an active order reference in this session. You can check your recent orders to view payment status.
+            We couldn&apos;t find an active order reference in this session. Check your orders to view status.
           </p>
           <div className="mt-8 flex flex-col sm:flex-row items-center justify-center gap-3">
             <Link
@@ -421,7 +432,7 @@ export function PaymentStatusVerifier({ orderIdFromRoute }: PaymentStatusVerifie
     )
   }
 
-  // 3. Sign In Required
+  // Sign In Required
   if (phase === 'auth_required') {
     return (
       <div className="mx-auto flex min-h-[68vh] max-w-xl flex-col items-center justify-center px-4 py-12 text-center">
@@ -452,23 +463,23 @@ export function PaymentStatusVerifier({ orderIdFromRoute }: PaymentStatusVerifie
     )
   }
 
-  // 4. Order Confirmed (`SUCCESS` / `CONFIRMED`)
+  // State 2: CONFIRMED + SUCCESS (Green checkmark + Order summary + "Track Order")
   if (phase === 'confirmed') {
     return (
       <div className="mx-auto flex min-h-[70vh] max-w-xl flex-col items-center justify-center px-4 py-12 text-center">
-        <div className="w-full rounded-3xl border border-border bg-card p-8 sm:p-10 shadow-sm">
-          <div className="mx-auto mb-6 flex size-24 items-center justify-center rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 shadow-inner">
+        <div className="w-full rounded-3xl border border-emerald-500/30 bg-card p-8 sm:p-10 shadow-sm">
+          <div className="mx-auto mb-6 flex size-24 items-center justify-center rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 shadow-inner">
             <FaCircleCheck size={48} />
           </div>
 
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 px-3 py-1 text-xs font-black uppercase tracking-wider text-emerald-700 dark:text-emerald-400 mb-3">
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 px-3 py-1 text-xs font-black uppercase tracking-wider text-emerald-700 dark:text-emerald-400 mb-3">
             Payment Verified • Pine Labs
           </span>
 
           <h1 className="text-3xl font-black tracking-tight text-foreground">Order Confirmed!</h1>
           <p className="mt-2 text-sm text-muted-foreground leading-relaxed">
-            Thank you for shopping with Manoj Mobiles. Your payment is confirmed
-            {order?.orderNumber ? ` for order ${order.orderNumber}` : ''} and we are preparing your items.
+            Thank you for shopping with Manoj Mobiles. Your online payment succeeded
+            {order?.orderNumber ? ` for order ${order.orderNumber}` : ''} and your order is confirmed.
           </p>
 
           <div className="mt-8 rounded-2xl border border-border bg-muted/30 p-5 text-left space-y-3">
@@ -484,22 +495,20 @@ export function PaymentStatusVerifier({ orderIdFromRoute }: PaymentStatusVerifie
                 <span className="font-black text-foreground">{formatINR(order.totalAmount)}</span>
               </div>
             )}
-            {order?.paymentMethod && (
-              <div className="flex items-center justify-between text-sm">
-                <span className="text-muted-foreground font-semibold">Payment Method</span>
-                <span className="font-bold text-foreground">{order.paymentMethod}</span>
-              </div>
-            )}
-            {order?.txnId && (
+            <div className="flex items-center justify-between text-sm">
+              <span className="text-muted-foreground font-semibold">Delivery</span>
+              <span className="font-bold text-foreground">Standard Courier (3–5 Business Days)</span>
+            </div>
+            {pgTxnId && (
               <div className="flex items-center justify-between text-sm gap-4">
                 <span className="text-muted-foreground font-semibold shrink-0">Transaction ID</span>
-                <span className="font-mono text-xs font-bold text-foreground truncate">{order.txnId}</span>
+                <span className="font-mono text-xs font-bold text-foreground truncate">{pgTxnId}</span>
               </div>
             )}
             <div className="flex items-center justify-between text-sm pt-2 border-t border-border/60">
               <span className="text-muted-foreground font-semibold">Status</span>
               <span className="rounded-md bg-emerald-500/15 px-2.5 py-0.5 text-xs font-black uppercase text-emerald-700 dark:text-emerald-400">
-                {order?.orderStatus || 'CONFIRMED'}
+                {order?.orderStatus || 'CONFIRMED'} • {order?.paymentStatus || 'SUCCESS'}
               </span>
             </div>
           </div>
@@ -523,42 +532,34 @@ export function PaymentStatusVerifier({ orderIdFromRoute }: PaymentStatusVerifie
     )
   }
 
-  // 5. Pending (`PENDING` / `PLACED`)
+  // State 3: PLACED + PENDING (after polling -> Yellow Card "Payment Pending / Incomplete")
   if (phase === 'pending') {
     return (
       <div className="mx-auto flex min-h-[70vh] max-w-xl flex-col items-center justify-center px-4 py-12 text-center">
-        <div className="w-full rounded-3xl border border-border bg-card p-8 sm:p-10 shadow-sm">
-          <div className="mx-auto mb-6 flex size-24 items-center justify-center rounded-full bg-blue-50 text-blue-600 dark:bg-zinc-800 dark:text-zinc-100 shadow-inner">
-            {autoPolling ? (
-              <FaSpinner size={40} className="animate-spin" />
-            ) : (
-              <FaClock size={40} />
-            )}
+        <div className="w-full rounded-3xl border-2 border-amber-400/50 bg-amber-50/40 dark:bg-card dark:border-amber-500/40 p-8 sm:p-10 shadow-sm">
+          <div className="mx-auto mb-6 flex size-24 items-center justify-center rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-400 shadow-inner">
+            <FaClock size={42} />
           </div>
 
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-blue-500/10 px-3 py-1 text-xs font-black uppercase tracking-wider text-blue-700 dark:text-zinc-200 dark:bg-zinc-800 mb-3">
-            {autoPolling
-              ? `Checking Pine Labs (${pollAttempt} / ${MAX_PENDING_POLLS})`
-              : 'Payment Confirmation Pending'}
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/15 px-3 py-1 text-xs font-black uppercase tracking-wider text-amber-800 dark:text-amber-300 mb-3">
+            Awaiting Confirmation
           </span>
 
           <h1 className="text-3xl font-black tracking-tight text-foreground">
-            {autoPolling ? 'Confirming Payment...' : 'Payment Still Pending'}
+            Payment Pending / Incomplete
           </h1>
 
           <p className="mt-2 text-sm text-muted-foreground leading-relaxed">
-            {autoPolling
-              ? 'Pine Labs is still finalizing your transaction. We are automatically rechecking every 3 seconds.'
-              : 'Your payment has not been confirmed yet. You can retry payment now or check status again.'}
+            Your payment confirmation was not completed with Pine Labs. Complete the payment below to confirm your order, or cancel it if you wish to start over.
           </p>
 
           {errorMessage && (
-            <div className="mt-4 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-2.5 text-xs font-semibold text-amber-700 dark:text-amber-300">
+            <div className="mt-4 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-2.5 text-xs font-semibold text-amber-800 dark:text-amber-300">
               {errorMessage}
             </div>
           )}
 
-          <div className="mt-7 rounded-2xl border border-border bg-muted/30 p-5 text-left space-y-3">
+          <div className="mt-7 rounded-2xl border border-amber-300/50 dark:border-zinc-800 bg-white dark:bg-zinc-950/50 p-5 text-left space-y-3">
             <div className="flex items-center justify-between text-sm">
               <span className="text-muted-foreground font-semibold">Order Number</span>
               <span className="font-mono font-bold text-foreground">
@@ -567,14 +568,14 @@ export function PaymentStatusVerifier({ orderIdFromRoute }: PaymentStatusVerifie
             </div>
             {order?.totalAmount != null && (
               <div className="flex items-center justify-between text-sm">
-                <span className="text-muted-foreground font-semibold">Amount</span>
+                <span className="text-muted-foreground font-semibold">Amount Due</span>
                 <span className="font-black text-foreground">{formatINR(order.totalAmount)}</span>
               </div>
             )}
             <div className="flex items-center justify-between text-sm pt-2 border-t border-border/60">
-              <span className="text-muted-foreground font-semibold">Payment / Order Status</span>
-              <span className="rounded-md bg-blue-500/15 px-2.5 py-0.5 text-xs font-black uppercase text-blue-700 dark:bg-zinc-800 dark:text-zinc-200">
-                {order?.paymentStatus || 'PENDING'} • {order?.orderStatus || 'PLACED'}
+              <span className="text-muted-foreground font-semibold">Status</span>
+              <span className="rounded-md bg-amber-500/15 px-2.5 py-0.5 text-xs font-black uppercase text-amber-800 dark:text-amber-300">
+                Payment Pending
               </span>
             </div>
           </div>
@@ -582,9 +583,9 @@ export function PaymentStatusVerifier({ orderIdFromRoute }: PaymentStatusVerifie
           <div className="mt-8 flex flex-col sm:flex-row gap-3">
             <button
               type="button"
-              onClick={handleRetryPayment}
+              onClick={handleCompletePendingPayment}
               disabled={retryingPayment}
-              className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-primary px-6 py-3.5 text-sm font-black text-primary-foreground shadow-sm hover:bg-primary/90 transition-colors disabled:opacity-50"
+              className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-amber-500 hover:bg-amber-600 px-6 py-3.5 text-sm font-black text-white shadow-sm transition-colors disabled:opacity-50"
             >
               {retryingPayment ? (
                 <>
@@ -592,26 +593,87 @@ export function PaymentStatusVerifier({ orderIdFromRoute }: PaymentStatusVerifie
                 </>
               ) : (
                 <>
-                  <FaCreditCard size={14} /> Retry Payment
+                  <FaCreditCard size={14} /> Complete Payment Now
                 </>
               )}
             </button>
             <button
               type="button"
-              onClick={() => setRunNonce((n) => n + 1)}
-              disabled={retryingPayment || autoPolling}
-              className="inline-flex items-center justify-center gap-2 rounded-xl border border-border bg-background px-5 py-3.5 text-sm font-bold text-foreground hover:bg-muted transition-colors disabled:opacity-50"
+              onClick={() => setShowCancelModal(true)}
+              disabled={retryingPayment}
+              className="inline-flex items-center justify-center gap-2 rounded-xl border border-rose-500/40 bg-rose-500/10 hover:bg-rose-500/20 px-5 py-3.5 text-sm font-bold text-rose-700 dark:text-rose-400 transition-colors disabled:opacity-50"
             >
-              <FaRotate size={13} /> Verify Now
+              <FaBan size={13} /> Cancel Order
             </button>
           </div>
 
-          <div className="mt-5">
+          <div className="mt-5 flex items-center justify-center gap-4 text-xs">
+            <button
+              type="button"
+              onClick={() => setRunNonce((n) => n + 1)}
+              className="font-bold text-muted-foreground hover:text-foreground inline-flex items-center gap-1"
+            >
+              <FaRotate size={11} /> Re-verify Status
+            </button>
+            <span className="text-border">•</span>
             <Link
               href={orderDetailHref}
-              className="text-xs font-bold text-muted-foreground hover:text-foreground underline underline-offset-4"
+              className="font-bold text-muted-foreground hover:text-foreground underline underline-offset-4"
             >
               View Order Details
+            </Link>
+          </div>
+        </div>
+
+        <CancelOrderModal
+          open={showCancelModal}
+          onOpenChange={setShowCancelModal}
+          order={
+            effectiveId
+              ? {
+                  id: effectiveId,
+                  orderNumber: order?.orderNumber || effectiveId,
+                  totalAmount: order?.totalAmount || 0,
+                  paymentStatus: 'PENDING',
+                }
+              : null
+          }
+          onCancelled={(updated) => {
+            clearPendingSessionOrderId()
+            if (updated) setOrder(updated)
+            setPhase('cancelled')
+            showToastRef.current({ message: 'Order cancelled successfully.', type: 'info' })
+          }}
+        />
+      </div>
+    )
+  }
+
+  // Cancelled cleanly from pending state
+  if (phase === 'cancelled') {
+    return (
+      <div className="mx-auto flex min-h-[68vh] max-w-xl flex-col items-center justify-center px-4 py-12 text-center">
+        <div className="w-full rounded-3xl border border-border bg-card p-8 sm:p-10 shadow-sm">
+          <div className="mx-auto mb-6 flex size-20 items-center justify-center rounded-full bg-rose-500/10 text-rose-600 dark:text-rose-400">
+            <FaBan size={36} />
+          </div>
+          <h1 className="text-2xl font-black tracking-tight text-foreground">Order Cancelled</h1>
+          <p className="mt-2 text-sm text-muted-foreground">
+            Your unpaid order {order?.orderNumber ? `#${order.orderNumber} ` : ''}has been closed and reserved stock has been released.
+          </p>
+          <div className="mt-8 flex flex-col sm:flex-row gap-3 justify-center">
+            <button
+              type="button"
+              onClick={handlePlaceFreshOrder}
+              className="inline-flex items-center justify-center gap-2 rounded-xl bg-primary px-6 py-3.5 text-sm font-black text-primary-foreground hover:bg-primary/90 transition-colors"
+            >
+              <FaRotateLeft size={13} /> Place a Fresh Order
+            </button>
+            <Link
+              href="/account/orders"
+              className="inline-flex items-center justify-center rounded-xl border border-border bg-background px-6 py-3.5 text-sm font-bold text-foreground hover:bg-muted transition-colors"
+            >
+              My Orders
             </Link>
           </div>
         </div>
@@ -619,26 +681,28 @@ export function PaymentStatusVerifier({ orderIdFromRoute }: PaymentStatusVerifie
     )
   }
 
-  // 6. Failed (`FAILED` / `PAYMENT_FAILED`)
+  // State 4: PAYMENT_FAILED / FAILED (Red card "Payment Failed or Cancelled — No money deducted / Auto-restocked")
   if (phase === 'failed') {
     return (
       <div className="mx-auto flex min-h-[70vh] max-w-xl flex-col items-center justify-center px-4 py-12 text-center">
-        <div className="w-full rounded-3xl border border-border bg-card p-8 sm:p-10 shadow-sm">
-          <div className="mx-auto mb-6 flex size-24 items-center justify-center rounded-full bg-rose-500/10 text-rose-600 dark:text-rose-400 shadow-inner">
+        <div className="w-full rounded-3xl border-2 border-rose-500/40 bg-rose-50/40 dark:bg-card dark:border-rose-500/40 p-8 sm:p-10 shadow-sm">
+          <div className="mx-auto mb-6 flex size-24 items-center justify-center rounded-full bg-rose-500/15 text-rose-600 dark:text-rose-400 shadow-inner">
             <FaCircleXmark size={48} />
           </div>
 
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-rose-500/10 px-3 py-1 text-xs font-black uppercase tracking-wider text-rose-700 dark:text-rose-400 mb-3">
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-rose-500/15 px-3 py-1 text-xs font-black uppercase tracking-wider text-rose-700 dark:text-rose-400 mb-3">
             Transaction Failed
           </span>
 
-          <h1 className="text-3xl font-black tracking-tight text-foreground">Payment Failed</h1>
-          <p className="mt-2 text-sm text-muted-foreground leading-relaxed">
+          <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-foreground">
+            Payment Failed or Cancelled — No money deducted / Auto-restocked
+          </h1>
+          <p className="mt-3 text-sm text-muted-foreground leading-relaxed">
             {order?.message ||
-              'Your online payment could not be completed or was declined by Pine Labs. If any amount was debited, it will be automatically refunded.'}
+              'Your Pine Labs transaction could not be completed. If any amount was temporarily held by your bank, it will be refunded automatically within 5–7 business days.'}
           </p>
 
-          <div className="mt-7 rounded-2xl border border-border bg-muted/30 p-5 text-left space-y-3">
+          <div className="mt-7 rounded-2xl border border-rose-200 dark:border-zinc-800 bg-white dark:bg-zinc-950/50 p-5 text-left space-y-3">
             {(order?.orderNumber || effectiveId) && (
               <div className="flex items-center justify-between text-sm">
                 <span className="text-muted-foreground font-semibold">Order Reference</span>
@@ -665,9 +729,9 @@ export function PaymentStatusVerifier({ orderIdFromRoute }: PaymentStatusVerifie
             <button
               type="button"
               onClick={handlePlaceFreshOrder}
-              className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-primary px-6 py-3.5 text-sm font-black text-primary-foreground shadow-sm hover:bg-primary/90 transition-colors"
+              className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-rose-600 hover:bg-rose-700 px-6 py-3.5 text-sm font-black text-white shadow-sm transition-colors"
             >
-              <FaRotateLeft size={14} /> Place a Fresh Order
+              <FaRotateLeft size={14} /> Retry / Reorder
             </button>
             <Link
               href="/account/orders"
@@ -681,7 +745,7 @@ export function PaymentStatusVerifier({ orderIdFromRoute }: PaymentStatusVerifie
     )
   }
 
-  // 7. Unexpected Verification Request Error
+  // Unexpected Verification Request Error
   return (
     <div className="mx-auto flex min-h-[68vh] max-w-xl flex-col items-center justify-center px-4 py-12 text-center">
       <div className="w-full rounded-3xl border border-border bg-card p-8 sm:p-10 shadow-sm">
@@ -700,11 +764,11 @@ export function PaymentStatusVerifier({ orderIdFromRoute }: PaymentStatusVerifie
           </button>
           <button
             type="button"
-            onClick={handleRetryPayment}
+            onClick={handleCompletePendingPayment}
             disabled={retryingPayment || !resolvedOrderId}
             className="inline-flex items-center justify-center gap-2 rounded-xl border border-border bg-background px-6 py-3.5 text-sm font-bold text-foreground hover:bg-muted transition-colors disabled:opacity-50"
           >
-            <FaCreditCard size={13} /> Retry Payment
+            <FaCreditCard size={13} /> Complete Payment Now
           </button>
           <Link
             href="/account/orders"

@@ -4,9 +4,10 @@ import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import Cookies from 'js-cookie'
-import { FaCircleCheck, FaArrowLeft, FaArrowRotateLeft, FaBox, FaClock, FaTruckFast, FaCircleXmark, FaMotorcycle, FaFileInvoice, FaDownload, FaEye, FaUser } from 'react-icons/fa6'
+import { FaCircleCheck, FaArrowLeft, FaArrowRotateLeft, FaBox, FaClock, FaTruckFast, FaCircleXmark, FaMotorcycle, FaFileInvoice, FaDownload, FaEye, FaUser, FaCopy } from 'react-icons/fa6'
 import { apiClient, formatINR } from '@/lib/apiClient'
 import { OrderResponseDTO, DeliveryPartnerResponseDTO } from '@/lib/types'
+import { getAdminPaymentStatusBadge, getPgTransactionId } from '@/lib/orderStatusDisplay'
 import type { OrderMetadataRecord, ResolvedOrderInvoiceData, StoredAddressProfile } from '@/lib/invoiceCalculator'
 import { downloadInvoicePdf } from '@/lib/invoicePdf'
 import { InvoicePreviewModal } from '@/components/orders/invoice-preview-modal'
@@ -47,6 +48,14 @@ export default function AdminOrdersPage() {
   const [profilesByAddressId, setProfilesByAddressId] = useState<Record<string, StoredAddressProfile>>({})
   const [previewInvoice, setPreviewInvoice] = useState<ResolvedOrderInvoiceData | null>(null)
   const [loadingInvoiceId, setLoadingInvoiceId] = useState<string | null>(null)
+  const [copiedKey, setCopiedKey] = useState<string | null>(null)
+
+  const handleCopyToken = (key: string, val: string, e: React.MouseEvent) => {
+    e.stopPropagation()
+    navigator.clipboard?.writeText(val).catch(() => {})
+    setCopiedKey(key)
+    setTimeout(() => setCopiedKey(null), 1500)
+  }
 
   const loadOrders = async (p: number) => {
     try {
@@ -337,15 +346,45 @@ export default function AdminOrdersPage() {
                       <div className="text-xs font-bold text-foreground">
                         {order.paymentMethod === 'COD' ? 'COD' : 'Online'}
                       </div>
-                      <span className={`inline-block mt-0.5 text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                        order.paymentStatus === 'SUCCESS'
-                          ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
-                          : order.paymentStatus === 'FAILED'
-                          ? 'bg-red-100 text-red-700'
-                          : 'bg-amber-100 text-amber-700'
-                      }`}>
-                        {order.paymentStatus}
-                      </span>
+                      {(() => {
+                        const pBadge = getAdminPaymentStatusBadge(order.paymentStatus)
+                        const pgTxnId = getPgTransactionId(order)
+                        return (
+                          <div className="space-y-1 mt-0.5">
+                            <span className={`inline-block text-[10px] font-bold px-2 py-0.5 rounded-full ${pBadge.className}`}>
+                              {pBadge.label}
+                            </span>
+                            {pgTxnId && (
+                              <div className="flex items-center gap-1 text-[10px] font-mono text-muted-foreground">
+                                <span className="truncate max-w-[110px]" title={pgTxnId}>PG: {pgTxnId}</span>
+                                <button
+                                  type="button"
+                                  onClick={(e) => handleCopyToken(`pg_${order.id}`, pgTxnId, e)}
+                                  className="hover:text-foreground"
+                                  title="Copy PG Transaction ID"
+                                >
+                                  <FaCopy size={9} />
+                                </button>
+                                {copiedKey === `pg_${order.id}` && <span className="text-emerald-600">Copied</span>}
+                              </div>
+                            )}
+                            {order.refundId && (
+                              <div className="flex items-center gap-1 text-[10px] font-mono text-muted-foreground">
+                                <span className="truncate max-w-[110px]" title={order.refundId}>Ref: {order.refundId}</span>
+                                <button
+                                  type="button"
+                                  onClick={(e) => handleCopyToken(`ref_${order.id}`, order.refundId!, e)}
+                                  className="hover:text-foreground"
+                                  title="Copy Refund ID"
+                                >
+                                  <FaCopy size={9} />
+                                </button>
+                                {copiedKey === `ref_${order.id}` && <span className="text-emerald-600">Copied</span>}
+                              </div>
+                            )}
+                          </div>
+                        )
+                      })()}
                     </td>
                     <td className="px-3 py-3 whitespace-nowrap">
                       <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-bold ${config.color}`}>

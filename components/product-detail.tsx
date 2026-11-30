@@ -604,7 +604,7 @@ export function ProductDetailClient({ product: initialProduct }: { product: Prod
                           {opt.liveTrackingSupported && (
                             <span className="text-orange-600 dark:text-orange-400">• Live GPS Map Tracking</span>
                           )}
-                          <span>• {opt.codAvailable ? 'COD Available' : 'Prepaid Only'}</span>
+                          <span>• Online Payment (UPI, Cards, Wallets)</span>
                         </div>
                       )}
                     </div>

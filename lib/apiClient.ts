@@ -406,6 +406,10 @@ export const apiClient = {
     axiosInstance.get<ApiResponse<import('./types').LiveLocationDTO>>(`/api/admin/orders/${orderId}/live-location`),
   updateAdminOrderStatus: (orderId: string, dto: { status: string; remarks?: string }) =>
     axiosInstance.put<ApiResponse<OrderResponseDTO>>(`/api/admin/orders/${orderId}/status`, dto),
+  syncAdminOrderRefund: (orderId: string) =>
+    axiosInstance.post<ApiResponse<OrderResponseDTO>>(`/api/admin/orders/${orderId}/refund/sync`),
+  retryAdminOrderRefund: (orderId: string) =>
+    axiosInstance.post<ApiResponse<OrderResponseDTO>>(`/api/admin/orders/${orderId}/refund/retry`),
   assignAdminOrderPartner: (orderId: string, deliveryPartnerId: string) =>
     axiosInstance.post<ApiResponse<OrderResponseDTO>>(`/api/admin/orders/${orderId}/assign-partner`, { deliveryPartnerId }),
   autoDispatchAdminOrder: (orderId: string) =>

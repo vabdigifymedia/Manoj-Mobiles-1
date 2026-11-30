@@ -7,6 +7,7 @@ import { apiClient, formatINR } from '@/lib/apiClient'
 import { useAuth } from '@/lib/auth-context'
 import { useStore } from '@/components/store-provider'
 import type { UserProfileResponseDTO, OrderResponseDTO } from '@/lib/types'
+import { getCustomerOrderStatusBadge, getPaymentStatusBadge } from '@/lib/orderStatusDisplay'
 import { 
   FaBoxOpen, 
   FaHeart, 
@@ -19,25 +20,11 @@ import {
   FaBagShopping
 } from 'react-icons/fa6'
 
-const StatusBadge = ({ status }: { status: string }) => {
-  const normalized = (status || '').toUpperCase()
-
-  let colorClasses = 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-500/10 dark:text-blue-400 dark:border-blue-500/20'
-  if (normalized === 'DELIVERED') {
-    colorClasses = 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-500/10 dark:text-emerald-400 dark:border-emerald-500/20'
-  } else if (normalized === 'OUT_FOR_DELIVERY') {
-    colorClasses = 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-500/10 dark:text-amber-400 dark:border-amber-500/20'
-  } else if (normalized === 'CANCELLED') {
-    colorClasses = 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-500/10 dark:text-rose-400 dark:border-rose-500/20'
-  } else if (normalized === 'SHIPPED') {
-    colorClasses = 'bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-500/10 dark:text-indigo-400 dark:border-indigo-500/20'
-  }
-
-  const label = normalized.replace(/_/g, ' ')
-
+const StatusBadge = ({ order }: { order: OrderResponseDTO }) => {
+  const badge = getCustomerOrderStatusBadge(order)
   return (
-    <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold border tracking-wide uppercase ${colorClasses}`}>
-      {label}
+    <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold tracking-wide uppercase ${badge.className}`}>
+      {badge.label}
     </span>
   )
 }
@@ -299,7 +286,14 @@ export default function AccountOverviewPage() {
                       </span>
                     </div>
 
-                    <StatusBadge status={order.orderStatus} />
+                    <div className="flex flex-wrap items-center gap-2">
+                      <StatusBadge order={order} />
+                      {['REFUND_PENDING', 'REFUNDED', 'REFUND_FAILED'].includes(order.paymentStatus) && (
+                        <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold ${getPaymentStatusBadge(order).className}`}>
+                          {getPaymentStatusBadge(order).label}
+                        </span>
+                      )}
+                    </div>
                   </div>
 
                   {/* Order Body */}

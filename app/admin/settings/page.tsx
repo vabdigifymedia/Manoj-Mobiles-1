@@ -28,8 +28,8 @@ const DEFAULT_SETTINGS: StoreSettingResponseDTO = {
   storeTimings: '10:00 AM - 9:30 PM',
   googleMapsUrl: 'https://maps.google.com',
   freeDeliveryThreshold: 999,
-  expressDeliveryText: 'EXPRESS Delivery tomorrow',
-  hyperlocalEnabled: true,
+  expressDeliveryText: 'Standard Courier Delivery (3–5 Business Days)',
+  hyperlocalEnabled: false,
   hyperlocalDeliveryCharge: 49,
   hyperlocalEstimatedMins: 45,
   hyperlocalMaxRadiusKm: 15,
@@ -131,7 +131,7 @@ export default function AdminSettingsPage() {
         storeLng: settings.storeLng,
         freeDeliveryThreshold: Number(settings.freeDeliveryThreshold) || 0,
         expressDeliveryText: settings.expressDeliveryText || '',
-        hyperlocalEnabled: settings.hyperlocalEnabled !== false,
+        hyperlocalEnabled: Boolean(settings.hyperlocalEnabled),
         hyperlocalDeliveryCharge: Number(settings.hyperlocalDeliveryCharge ?? 49),
         hyperlocalEstimatedMins: Number(settings.hyperlocalEstimatedMins ?? 45),
         hyperlocalMaxRadiusKm: Number(settings.hyperlocalMaxRadiusKm ?? 15),
@@ -362,19 +362,32 @@ export default function AdminSettingsPage() {
 
         {/* Hyperlocal & Standard Delivery Controls */}
         <div className="rounded-2xl border border-border bg-card p-6 shadow-xs space-y-6">
-          <div className="flex items-center justify-between flex-wrap gap-4 border-b border-border pb-4">
-            <div className="flex items-center gap-2">
-              <FaBolt size={18} className="text-orange-500" />
-              <div>
-                <h2 className="text-lg font-bold text-foreground">Hyperlocal &amp; Standard Delivery Controls</h2>
-                <p className="text-xs text-muted-foreground font-medium">Configure delivery fees, ETA windows, and max radius for live tracking and express riders.</p>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-border pb-4">
+            <div className="space-y-1.5">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/15 border border-amber-500/30 px-3 py-1 text-[11px] font-black uppercase tracking-wider text-amber-700 dark:text-amber-400">
+                Currently Paused (Standard Delivery Active)
+              </span>
+              <div className="flex items-center gap-2 pt-0.5">
+                <FaBolt size={18} className="text-orange-500 shrink-0" />
+                <div>
+                  <h2 className="text-lg font-bold text-foreground">Hyperlocal &amp; Standard Delivery Controls</h2>
+                  <p className="text-xs text-muted-foreground font-medium">
+                    Hyperlocal delivery is currently paused — storefront checkout uses Standard Courier Delivery (3–5 business days).
+                  </p>
+                </div>
               </div>
             </div>
-            <div className="flex items-center gap-3 bg-muted/40 px-3.5 py-2 rounded-xl border border-border">
-              <span className="text-xs font-bold text-foreground">Hyperlocal Express</span>
+            <div className="flex items-center gap-3 bg-muted/40 px-3.5 py-2 rounded-xl border border-border shrink-0 opacity-75">
+              <div>
+                <span className="text-xs font-bold text-foreground block">Hyperlocal Express</span>
+                <span className="text-[10px] font-bold uppercase tracking-wider text-amber-600 dark:text-amber-400">
+                  Paused
+                </span>
+              </div>
               <Switch
-                checked={settings.hyperlocalEnabled !== false}
-                onCheckedChange={(val) => update('hyperlocalEnabled', val)}
+                checked={false}
+                disabled
+                aria-label="Hyperlocal Express (Currently Paused)"
               />
             </div>
           </div>

@@ -106,7 +106,7 @@ export default function AdminLocationsPage() {
       pincode: formData.get('pincode') as string,
       cityId: targetCityId,
       estimatedDeliveryDays: parseInt(formData.get('estimatedDeliveryDays') as string, 10),
-      codAvailable: formData.get('codAvailable') === 'on',
+      codAvailable: false,
       isActive: formData.get('isActive') === 'on'
     }
 
@@ -267,7 +267,7 @@ export default function AdminLocationsPage() {
                                 </div>
                                 <div className="flex items-center gap-2 text-xs font-semibold">
                                   <span className="bg-muted px-2 py-0.5 rounded-md">{pin.estimatedDeliveryDays} Days</span>
-                                  {pin.codAvailable ? <span className="bg-blue-500/10 text-blue-600 px-2 py-0.5 rounded-md">COD</span> : <span className="text-muted-foreground">Prepaid</span>}
+                                  <span className="text-muted-foreground bg-muted/60 px-2 py-0.5 rounded-md">Prepaid Only</span>
                                   <span className={pin.isActive ? 'text-emerald-500' : 'text-destructive'}>{pin.isActive ? 'Active' : 'Disabled'}</span>
                                 </div>
                               </div>
@@ -338,12 +338,17 @@ export default function AdminLocationsPage() {
               <label className="text-xs font-bold text-muted-foreground uppercase">Estimated Delivery Days</label>
               <input type="number" min="1" name="estimatedDeliveryDays" defaultValue={editingPincode?.estimatedDeliveryDays || 2} required className="w-full mt-1.5 px-4 py-2.5 bg-background border border-border rounded-xl text-sm font-semibold outline-none focus:border-primary" />
             </div>
-            <div className="flex items-center justify-between p-4 bg-muted/30 rounded-xl border border-border">
+            <div className="flex items-center justify-between p-4 bg-muted/30 rounded-xl border border-border opacity-75">
               <div>
-                <p className="text-sm font-bold">COD Available</p>
-                <p className="text-xs text-muted-foreground">Allow Cash on Delivery for this pincode.</p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="text-sm font-bold">Cash on Delivery</p>
+                  <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full bg-rose-500/15 text-rose-600 dark:text-rose-400">
+                    COD disabled globally
+                  </span>
+                </div>
+                <p className="text-xs text-muted-foreground mt-0.5">All orders are Prepaid Online via Pine Labs.</p>
               </div>
-              <Switch name="codAvailable" defaultChecked={editingPincode ? editingPincode.codAvailable : true} />
+              <Switch checked={false} disabled aria-label="COD disabled globally" />
             </div>
             <div className="flex items-center justify-between p-4 bg-muted/30 rounded-xl border border-border">
               <div>

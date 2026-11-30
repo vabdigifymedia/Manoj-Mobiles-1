@@ -501,6 +501,14 @@ export interface LiveLocationDTO {
   recordedAt?: string | null
 }
 
+export type OrderPaymentStatus =
+  | 'PENDING'
+  | 'SUCCESS'
+  | 'FAILED'
+  | 'REFUND_PENDING'
+  | 'REFUNDED'
+  | 'REFUND_FAILED'
+
 // --- Order ---
 export interface OrderResponseDTO {
   id: string
@@ -521,9 +529,17 @@ export interface OrderResponseDTO {
   gstAmount?: number
   invoiceNumber?: string
   paymentMethod: 'COD' | 'CARD' | 'UPI' | 'WALLET' | 'ONLINE'
-  paymentStatus: 'PENDING' | 'SUCCESS' | 'FAILED' | 'REFUNDED'
+  paymentStatus: OrderPaymentStatus
   paymentUrl?: string
   txnId?: string
+  pgTransactionId?: string | null
+  refundId?: string | null
+  refundAmount?: number | null
+  refundedAt?: string | null
+  refundStatus?: string | null
+  refundReason?: string | null
+  cancelledAt?: string | null
+  cancellationReason?: string | null
   paidAt?: string
   placedAt: string
   expectedDeliveryDate?: string

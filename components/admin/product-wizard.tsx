@@ -129,7 +129,7 @@ export function ProductWizard({ productId }: { productId?: string }) {
   const [editingVariantId, setEditingVariantId] = useState<string | null>(null)
   const [variantForm, setVariantForm] = useState({
     variantName: '', sku: '', color: '', mrp: '', sellingPrice: '',
-    gstPercent: 0, stockQty: 0, codAvailable: true,
+    gstPercent: 0, stockQty: 0, codAvailable: false,
     attributes: {} as Record<string, any>
   })
 
@@ -1217,7 +1217,7 @@ export function ProductWizard({ productId }: { productId?: string }) {
       }])
     }
     setShowVariantForm(false)
-    setVariantForm({ variantName: '', sku: '', color: '', mrp: '', sellingPrice: '', gstPercent: 0, stockQty: 0, codAvailable: true, attributes: {} })
+    setVariantForm({ variantName: '', sku: '', color: '', mrp: '', sellingPrice: '', gstPercent: 0, stockQty: 0, codAvailable: false, attributes: {} })
     clearFieldError('variants')
   }
 
@@ -1278,7 +1278,7 @@ export function ProductWizard({ productId }: { productId?: string }) {
     let initialPrice = ''
     let initialGst = 0
     let initialStock = 0
-    let initialCod = true
+    let initialCod = false
 
     if (variants.length > 0) {
       const lastVariant = variants[variants.length - 1]
@@ -1287,7 +1287,7 @@ export function ProductWizard({ productId }: { productId?: string }) {
       initialPrice = lastVariant.sellingPrice.toString()
       initialGst = lastVariant.gstPercent
       initialStock = lastVariant.stockQty
-      initialCod = lastVariant.codAvailable
+      initialCod = false
     }
 
     const initialAttrs: Record<string, any> = {}
@@ -1667,7 +1667,7 @@ const uploadFilesParallel = async (
             sellingPrice: v.sellingPrice,
             gstPercent: v.gstPercent,
             stockQty: v.stockQty,
-            codAvailable: v.codAvailable
+            codAvailable: false
           })
           finalVariantId = varRes.data.data.id
         } else {
@@ -1680,7 +1680,7 @@ const uploadFilesParallel = async (
             sellingPrice: v.sellingPrice,
             gstPercent: v.gstPercent,
             stockQty: v.stockQty,
-            codAvailable: v.codAvailable
+            codAvailable: false
           })
         }
 
@@ -2381,11 +2381,15 @@ const uploadFilesParallel = async (
                     )}
                   </div>
                 </div>
+                <div className="flex items-center justify-between rounded-lg border border-border bg-muted/40 px-3.5 py-2 text-xs">
+                  <span className="font-semibold text-muted-foreground">Payment Eligibility</span>
+                  <span className="font-bold text-rose-600 dark:text-rose-400">COD disabled globally (Online Prepaid Only)</span>
+                </div>
                 <div className="flex gap-2 justify-end pt-2">
                   <button type="button" onClick={() => { 
                     setShowVariantForm(false); 
                     setEditingVariantId(null); 
-                    setVariantForm({ variantName: '', sku: '', color: '', mrp: '', sellingPrice: '', gstPercent: 0, stockQty: 0, codAvailable: true, attributes: {} }); 
+                    setVariantForm({ variantName: '', sku: '', color: '', mrp: '', sellingPrice: '', gstPercent: 0, stockQty: 0, codAvailable: false, attributes: {} }); 
                     setFormErrors(prev => { 
                       const copy = {...prev}; 
                       delete copy['variant_variantName']; 
