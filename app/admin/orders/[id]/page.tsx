@@ -15,6 +15,7 @@ import type {
   CourierServiceabilityResponseDTO,
   CourierTrackingResponseDTO,
   CourierDispatchRequestDTO,
+  ShiprocketDispatchResponseDTO,
   CourierScanActivityDTO,
 } from '@/lib/types'
 import {
@@ -92,13 +93,13 @@ export default function AdminOrderDetailsPage() {
 
   // --- Shiprocket Courier State & Modals ---
   const [lengthCm, setLengthCm] = useState<number | string>(20)
-  const [breadthCm, setBreadthCm] = useState<number | string>(15)
-  const [heightCm, setHeightCm] = useState<number | string>(10)
+  const [breadthCm, setBreadthCm] = useState<number | string>(12)
+  const [heightCm, setHeightCm] = useState<number | string>(8)
   const [weightKg, setWeightKg] = useState<number | string>(0.5)
   const [checkingRates, setCheckingRates] = useState(false)
   const [courierRates, setCourierRates] = useState<CourierRateOptionDTO[]>([])
   const [serviceabilityMeta, setServiceabilityMeta] = useState<CourierServiceabilityResponseDTO | null>(null)
-  const [selectedCourierId, setSelectedCourierId] = useState<number | string>('')
+  const [selectedCourierId, setSelectedCourierId] = useState<number | string | null>(null)
   const [ratesChecked, setRatesChecked] = useState(false)
   const [pickupLocation, setPickupLocation] = useState('')
   const [assignAwb, setAssignAwb] = useState(true)
@@ -381,6 +382,13 @@ export default function AdminOrderDetailsPage() {
   }
 
   // --- Shiprocket Courier Handlers ---
+  const volumetricWeightKg = useMemo(() => {
+    const l = Math.max(0, Number(lengthCm) || 0)
+    const b = Math.max(0, Number(breadthCm) || 0)
+    const h = Math.max(0, Number(heightCm) || 0)
+    return (l * b * h) / 5000
+  }, [lengthCm, breadthCm, heightCm])
+
   const handleCheckCourierRates = async (openModal = true) => {
     if (!order?.address?.pincode) {
       setCourierError('Delivery address pincode is required to check courier rates.')
@@ -391,7 +399,8 @@ export default function AdminOrderDetailsPage() {
     setCourierError(null)
     setCourierSuccess(null)
     try {
-      const res = await apiClient.getCourierServiceability(order.address.pincode, false)
+      const effectiveWeight = Number(weightKg) > 0 ? Number(weightKg) : 0.5
+      const res = await apiClient.getCourierServiceability(order.address.pincode, false, effectiveWeight)
       const payload = ((res as any)?.data?.data ?? (res as any)?.data ?? res) as
         | CourierServiceabilityResponseDTO
         | CourierRateOptionDTO[]
@@ -401,16 +410,16 @@ export default function AdminOrderDetailsPage() {
         ? ((payload as any).couriers as CourierRateOptionDTO[])
         : Array.isArray(payload)
           ? payload
-          : (payload as any)?.availableCouriers || (payload as any)?.courierCompanies || []
+          : []
 
       const metaObj = !Array.isArray(payload) ? (payload as CourierServiceabilityResponseDTO | null) : null
       setServiceabilityMeta(metaObj)
       setCourierRates(list)
       setRatesChecked(true)
 
-      const serviceable = metaObj?.serviceable !== false
+      const serviceable = metaObj ? metaObj.serviceable !== false : list.length > 0
       if (!serviceable || list.length === 0) {
-        setSelectedCourierId('')
+        setSelectedCourierId(null)
         setCourierError(
           metaObj?.serviceable === false
             ? `Pincode ${order.address.pincode} is not serviceable for Shiprocket courier.`
@@ -419,17 +428,17 @@ export default function AdminOrderDetailsPage() {
         return
       }
 
-      const recId = metaObj?.recommendedCourierId
-      const hasRecommendedInList =
-        recId != null &&
-        list.some((c: any) => String(c.courierCompanyId ?? c.id) === String(recId))
-
-      if (hasRecommendedInList && recId != null) {
-        setSelectedCourierId(recId)
-      } else {
-        const first = list[0] as any
-        setSelectedCourierId(first.courierCompanyId ?? first.id ?? '')
-      }
+      // Preserve an existing user-selected courierId if still present; otherwise leave null (Auto-select Recommended)
+      setSelectedCourierId((prev) => {
+        if (
+          prev != null &&
+          prev !== '' &&
+          list.some((c: any) => String(c.courierCompanyId ?? c.courierId ?? c.id) === String(prev))
+        ) {
+          return prev
+        }
+        return null
+      })
     } catch (err: any) {
       setCourierError(err.response?.data?.message || 'Failed to check courier rates.')
     } finally {
@@ -439,25 +448,98 @@ export default function AdminOrderDetailsPage() {
 
   const handleDispatchCourier = async () => {
     if (!order) return
+    const resolvedLength = Number(lengthCm)
+    const resolvedBreadth = Number(breadthCm)
+    const resolvedHeight = Number(heightCm)
+    const resolvedWeight = Number(weightKg)
+
+    if (
+      !Number.isFinite(resolvedLength) || resolvedLength < 1 ||
+      !Number.isFinite(resolvedBreadth) || resolvedBreadth < 1 ||
+      !Number.isFinite(resolvedHeight) || resolvedHeight < 1
+    ) {
+      setCourierError('Length, breadth, and height must each be at least 1 cm.')
+      return
+    }
+    if (!Number.isFinite(resolvedWeight) || resolvedWeight < 0.1) {
+      setCourierError('Package weight must be at least 0.1 kg.')
+      return
+    }
+
     setDispatchingCourier(true)
     setCourierError(null)
     setCourierSuccess(null)
     try {
+      const normalizedCourierId =
+        selectedCourierId != null && selectedCourierId !== ''
+          ? (Number.isFinite(Number(selectedCourierId)) ? Number(selectedCourierId) : selectedCourierId)
+          : null
+
       const payload: CourierDispatchRequestDTO = {
-        courierId: selectedCourierId || undefined,
-        pickupLocation: pickupLocation.trim() || undefined,
-        lengthCm: Number(lengthCm) || 20,
-        breadthCm: Number(breadthCm) || 15,
-        heightCm: Number(heightCm) || 10,
-        weightKg: Number(weightKg) || 0.5,
+        courierId: normalizedCourierId,
+        lengthCm: resolvedLength,
+        breadthCm: resolvedBreadth,
+        heightCm: resolvedHeight,
+        weightKg: resolvedWeight,
         assignAwb,
         schedulePickup,
         generateLabel,
+        ...(pickupLocation.trim() ? { pickupLocation: pickupLocation.trim() } : {}),
       }
-      await apiClient.dispatchCourierOrder(order.id, payload)
-      setCourierSuccess('Order successfully dispatched with Shiprocket!')
+
+      const res = await apiClient.dispatchCourierOrder(order.id, payload)
+      const dispatchData = ((res as any)?.data?.data ?? (res as any)?.data ?? {}) as
+        ShiprocketDispatchResponseDTO & Partial<OrderResponseDTO>
+
+      const nextAwb = dispatchData.awbCode ?? dispatchData.trackingId ?? null
+      const nextLabel = dispatchData.labelUrl ?? dispatchData.shippingLabelUrl ?? null
+      const nextPartner = dispatchData.courierPartner ?? null
+      const nextTrackUrl = dispatchData.courierTrackingUrl ?? null
+
+      setOrder((prev) =>
+        prev
+          ? {
+              ...prev,
+              trackingId: nextAwb ?? prev.trackingId,
+              awbCode: dispatchData.awbCode ?? nextAwb ?? prev.awbCode,
+              courierPartner: nextPartner ?? prev.courierPartner,
+              shippingLabelUrl: nextLabel ?? prev.shippingLabelUrl,
+              labelUrl: dispatchData.labelUrl ?? nextLabel ?? prev.labelUrl,
+              courierTrackingUrl: nextTrackUrl ?? prev.courierTrackingUrl,
+              shiprocketOrderId: dispatchData.shiprocketOrderId ?? prev.shiprocketOrderId,
+              shiprocketShipmentId: dispatchData.shiprocketShipmentId ?? prev.shiprocketShipmentId,
+              shiprocketStatus: dispatchData.shiprocketStatus ?? dispatchData.status ?? prev.shiprocketStatus,
+              orderStatus:
+                (dispatchData.orderStatus as OrderResponseDTO['orderStatus']) ?? prev.orderStatus,
+            }
+          : prev
+      )
+
+      setCourierSuccess(
+        nextAwb
+          ? `Order dispatched via ${nextPartner || 'Shiprocket'} — AWB: ${nextAwb}`
+          : 'Order successfully dispatched with Shiprocket!'
+      )
       setShowDispatchModal(false)
-      await fetchOrder()
+
+      // Sync latest order details while preserving immediate dispatch fields
+      try {
+        const refreshed = await apiClient.getAdminOrderById(id)
+        const serverOrder = refreshed.data?.data
+        if (serverOrder) {
+          setOrder({
+            ...serverOrder,
+            trackingId: serverOrder.trackingId ?? serverOrder.awbCode ?? nextAwb,
+            awbCode: serverOrder.awbCode ?? serverOrder.trackingId ?? nextAwb,
+            courierPartner: serverOrder.courierPartner ?? nextPartner,
+            shippingLabelUrl: serverOrder.shippingLabelUrl ?? serverOrder.labelUrl ?? nextLabel,
+            labelUrl: serverOrder.labelUrl ?? serverOrder.shippingLabelUrl ?? nextLabel,
+            courierTrackingUrl: serverOrder.courierTrackingUrl ?? nextTrackUrl,
+          })
+        }
+      } catch {
+        // Already updated state directly from dispatch response
+      }
     } catch (err: any) {
       setCourierError(err.response?.data?.message || 'Failed to dispatch via Shiprocket.')
     } finally {
@@ -465,29 +547,31 @@ export default function AdminOrderDetailsPage() {
     }
   }
 
-  const handleDownloadShippingLabel = async () => {
+  const handleRegenerateShippingLabel = async () => {
     if (!order) return
-    if (order.shippingLabelUrl) {
-      window.open(order.shippingLabelUrl, '_blank')
-      return
-    }
     setGeneratingLabel(true)
     setCourierError(null)
     try {
       const res = await apiClient.getCourierShippingLabel(order.id)
+      const labelData = (res as any)?.data?.data ?? (res as any)?.data
       const labelUrl =
-        (res.data?.data as any)?.shippingLabelUrl ||
-        (res.data?.data as any)?.labelUrl ||
-        (res.data?.data as any)?.label_url ||
-        (typeof res.data?.data === 'string' ? res.data.data : null)
+        labelData?.labelUrl ||
+        labelData?.shippingLabelUrl ||
+        labelData?.label_url ||
+        (typeof labelData === 'string' ? labelData : null)
+
       if (labelUrl) {
-        window.open(labelUrl, '_blank')
+        setOrder((prev) =>
+          prev ? { ...prev, labelUrl, shippingLabelUrl: labelUrl } : prev
+        )
+        setCourierSuccess('Shipping label PDF generated and ready to download.')
+        window.open(labelUrl, '_blank', 'noopener,noreferrer')
         await fetchOrder()
       } else {
         setCourierError('Shipping label is not ready yet. Please try again shortly.')
       }
     } catch (err: any) {
-      setCourierError(err.response?.data?.message || 'Failed to fetch shipping label.')
+      setCourierError(err.response?.data?.message || 'Failed to generate shipping label.')
     } finally {
       setGeneratingLabel(false)
     }
@@ -508,7 +592,7 @@ export default function AdminOrderDetailsPage() {
         (Array.isArray(raw) ? raw : [])
 
       setAdminCourierTracking({
-        trackingId: raw?.trackingId || raw?.awb_code || order.trackingId || undefined,
+        trackingId: raw?.awbCode || raw?.trackingId || raw?.awb_code || order.awbCode || order.trackingId || undefined,
         courierPartner: raw?.courierPartner || raw?.courier_name || order.courierPartner || undefined,
         courierTrackingUrl: raw?.courierTrackingUrl || raw?.track_url || order.courierTrackingUrl || undefined,
         shiprocketStatus: raw?.shiprocketStatus || raw?.current_status || raw?.status || order.shiprocketStatus || undefined,
@@ -679,9 +763,9 @@ export default function AdminOrderDetailsPage() {
   }
 
   const selectedCourierObj = useMemo(() => {
-    if (!selectedCourierId || courierRates.length === 0) return null
+    if (selectedCourierId == null || selectedCourierId === '' || courierRates.length === 0) return null
     return courierRates.find((c: any) => {
-      const cId = c.courierCompanyId ?? c.courier_company_id ?? c.id
+      const cId = c.courierCompanyId ?? c.courierId ?? c.id
       return String(cId) === String(selectedCourierId)
     }) as any
   }, [courierRates, selectedCourierId])
@@ -734,9 +818,12 @@ export default function AdminOrderDetailsPage() {
     ''
   const pgTxn = getPgTransactionId(order)
 
+  const activeAwbCode = order.awbCode || order.trackingId || null
+  const activeLabelUrl = order.labelUrl || order.shippingLabelUrl || null
+
   const canDispatchShiprocket =
     order.deliveryType === 'STANDARD' &&
-    !order.trackingId &&
+    !activeAwbCode &&
     (order.orderStatus === 'PLACED' || order.orderStatus === 'CONFIRMED' || order.orderStatus === 'PACKED')
 
   const selectablePartnersList =
@@ -1139,7 +1226,7 @@ export default function AdminOrderDetailsPage() {
                 </div>
 
                 {order.deliveryType === 'STANDARD' ? (
-                  order.trackingId ? (
+                  activeAwbCode ? (
                     <span className="text-[11px] font-black uppercase tracking-wider px-3 py-1 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
                       Dispatched
                     </span>
@@ -1163,7 +1250,7 @@ export default function AdminOrderDetailsPage() {
 
               <div className="p-6 space-y-5">
                 {order.deliveryType === 'STANDARD' ? (
-                  order.trackingId ? (
+                  activeAwbCode ? (
                     /* Dispatched Shiprocket State */
                     <div className="space-y-5">
                       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -1179,11 +1266,11 @@ export default function AdminOrderDetailsPage() {
                         <div className="rounded-xl border border-border bg-muted/20 p-3.5">
                           <div className="flex items-center justify-between gap-2">
                             <p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
-                              AWB / Tracking ID
+                              AWB Code
                             </p>
                             <button
                               type="button"
-                              onClick={() => handleCopyAwb(order.trackingId!)}
+                              onClick={() => handleCopyAwb(activeAwbCode)}
                               className="inline-flex items-center gap-1 text-[11px] font-bold text-blue-600 dark:text-blue-400 hover:underline"
                             >
                               <FaCopy size={10} />
@@ -1191,7 +1278,7 @@ export default function AdminOrderDetailsPage() {
                             </button>
                           </div>
                           <p className="font-mono text-sm font-black text-foreground mt-1 select-all truncate">
-                            {order.trackingId}
+                            {activeAwbCode}
                           </p>
                         </div>
 
@@ -1217,18 +1304,36 @@ export default function AdminOrderDetailsPage() {
                       )}
 
                       <div className="flex flex-wrap items-center gap-3">
+                        {activeLabelUrl ? (
+                          <a
+                            href={activeLabelUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white dark:bg-white dark:hover:bg-zinc-200 dark:text-zinc-950 font-bold px-4 py-2.5 rounded-xl text-xs transition-colors"
+                          >
+                            <FaDownload size={12} />
+                            Download / Print Label PDF
+                          </a>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={handleRegenerateShippingLabel}
+                            disabled={generatingLabel}
+                            className="inline-flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white dark:bg-white dark:hover:bg-zinc-200 dark:text-zinc-950 font-bold px-4 py-2.5 rounded-xl text-xs transition-colors disabled:opacity-50"
+                          >
+                            <FaDownload size={12} />
+                            {generatingLabel ? 'Generating Label...' : 'Generate & Download Label PDF'}
+                          </button>
+                        )}
+
                         <button
                           type="button"
-                          onClick={handleDownloadShippingLabel}
+                          onClick={handleRegenerateShippingLabel}
                           disabled={generatingLabel}
-                          className="inline-flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white dark:bg-white dark:hover:bg-zinc-200 dark:text-zinc-950 font-bold px-4 py-2.5 rounded-xl text-xs transition-colors disabled:opacity-50"
+                          className="inline-flex items-center gap-2 border border-border bg-background hover:bg-muted text-foreground font-bold px-4 py-2.5 rounded-xl text-xs transition-colors disabled:opacity-50"
                         >
-                          <FaDownload size={12} />
-                          {generatingLabel
-                            ? 'Fetching Label...'
-                            : order.shippingLabelUrl
-                              ? 'Download Shipping Label'
-                              : 'Generate & Download Label'}
+                          <FaRotate size={11} className={generatingLabel ? 'animate-spin' : ''} />
+                          {generatingLabel ? 'Regenerating...' : 'Regenerate Label'}
                         </button>
 
                         <button
@@ -1237,7 +1342,7 @@ export default function AdminOrderDetailsPage() {
                           className="inline-flex items-center gap-2 border border-border bg-background hover:bg-muted text-foreground font-bold px-4 py-2.5 rounded-xl text-xs transition-colors"
                         >
                           <FaTruckFast size={12} className="text-blue-600 dark:text-zinc-300" />
-                          View Live Courier Scans
+                          Live Courier Tracking
                         </button>
 
                         {order.courierTrackingUrl && (
@@ -1247,7 +1352,7 @@ export default function AdminOrderDetailsPage() {
                             rel="noopener noreferrer"
                             className="inline-flex items-center gap-2 border border-border bg-background hover:bg-muted text-foreground font-bold px-4 py-2.5 rounded-xl text-xs transition-colors"
                           >
-                            <span>Track on Portal</span>
+                            <span>Open Courier Portal</span>
                             <FaArrowUpRightFromSquare size={11} />
                           </a>
                         )}
@@ -1276,7 +1381,7 @@ export default function AdminOrderDetailsPage() {
                         </div>
                         <div className="rounded-xl border border-border bg-muted/20 px-3.5 py-2.5">
                           <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
-                            Weight
+                            Weight (Vol. {volumetricWeightKg.toFixed(2)})
                           </p>
                           <p className="font-mono text-xs sm:text-sm font-black text-foreground mt-0.5">
                             {weightKg} kg
@@ -1288,8 +1393,8 @@ export default function AdminOrderDetailsPage() {
                           </p>
                           <p className="text-xs sm:text-sm font-bold text-foreground mt-0.5 truncate">
                             {selectedCourierObj
-                              ? selectedCourierObj.courierName ?? selectedCourierObj.courier_name
-                              : 'Auto Recommended'}
+                              ? selectedCourierObj.courierName
+                              : 'Auto-select Recommended'}
                           </p>
                         </div>
                         <div className="rounded-xl border border-border bg-muted/20 px-3.5 py-2.5">
@@ -1323,7 +1428,7 @@ export default function AdminOrderDetailsPage() {
                           className="inline-flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white dark:bg-white dark:hover:bg-zinc-200 dark:text-zinc-950 font-bold px-5 py-2.5 rounded-xl text-xs shadow-xs transition-colors disabled:opacity-50"
                         >
                           <SlidersHorizontal size={13} />
-                          <span>Configure &amp; Ship with Shiprocket</span>
+                          <span>Dispatch / Ship via Shiprocket</span>
                         </button>
                       </div>
                     </div>
@@ -2042,7 +2147,8 @@ export default function AdminOrderDetailsPage() {
             </DialogTitle>
             <DialogDescription className="text-xs sm:text-sm text-muted-foreground">
               Available Shiprocket courier partners for pincode{' '}
-              <strong className="font-mono text-foreground">{order.address?.pincode || 'N/A'}</strong> (Prepaid).
+              <strong className="font-mono text-foreground">{order.address?.pincode || 'N/A'}</strong>{' '}
+              (Weight: <strong className="font-mono text-foreground">{Number(weightKg) > 0 ? Number(weightKg) : 0.5} kg</strong>, Prepaid).
             </DialogDescription>
           </DialogHeader>
 
@@ -2076,16 +2182,43 @@ export default function AdminOrderDetailsPage() {
                 )}
 
                 <div className="max-h-72 overflow-y-auto space-y-2 pr-1">
+                  <label
+                    onClick={() => setSelectedCourierId(null)}
+                    className={`flex items-center justify-between p-3.5 rounded-2xl border text-xs cursor-pointer transition-all ${
+                      selectedCourierId == null || selectedCourierId === ''
+                        ? 'bg-blue-500/10 border-blue-500/60 ring-1 ring-blue-500 dark:bg-zinc-800 dark:border-zinc-400 dark:ring-zinc-400'
+                        : 'bg-background hover:bg-muted/50 border-border'
+                    }`}
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <input
+                        type="radio"
+                        name="modalCourierSelection"
+                        checked={selectedCourierId == null || selectedCourierId === ''}
+                        onChange={() => setSelectedCourierId(null)}
+                        className="accent-blue-600 dark:accent-white size-4 shrink-0"
+                      />
+                      <div className="min-w-0">
+                        <p className="font-bold text-sm text-foreground">
+                          Auto-select Recommended Courier
+                        </p>
+                        <p className="text-[11px] text-muted-foreground">
+                          Shiprocket automatically assigns the optimal recommended partner ({serviceabilityMeta?.recommendedCourierName || 'Default'}).
+                        </p>
+                      </div>
+                    </div>
+                  </label>
+
                   {courierRates.map((c: any) => {
-                    const cId = c.courierCompanyId ?? c.courier_company_id ?? c.id
-                    const isSelected = String(selectedCourierId) === String(cId)
+                    const cId = c.courierCompanyId ?? c.courierId ?? c.id
+                    const isSelected = selectedCourierId != null && selectedCourierId !== '' && String(selectedCourierId) === String(cId)
                     const isRecommended =
                       serviceabilityMeta?.recommendedCourierId != null &&
                       String(serviceabilityMeta.recommendedCourierId) === String(cId)
-                    const rateAmount = Number(c.rate ?? c.freight_charge ?? 0)
+                    const rateAmount = Number(c.rate ?? 0)
                     const daysNum = c.estimatedDeliveryDays
                     const etdStr = c.etd
-                    const name = c.courierName ?? c.courier_name ?? 'Courier Partner'
+                    const name = c.courierName ?? 'Courier Partner'
                     const ratingVal = c.rating != null ? Number(c.rating) : null
 
                     return (
@@ -2191,14 +2324,15 @@ export default function AdminOrderDetailsPage() {
       {/* MODAL 2: SHIPROCKET DISPATCH WORKFLOW MODAL               */}
       {/* ========================================================= */}
       <Dialog open={showDispatchModal} onOpenChange={setShowDispatchModal}>
-        <DialogContent className="sm:max-w-lg p-6 rounded-3xl">
+        <DialogContent className="sm:max-w-xl max-h-[92vh] overflow-y-auto p-6 rounded-3xl">
           <DialogHeader>
             <DialogTitle className="text-xl font-black text-foreground flex items-center gap-2">
               <FaRulerCombined className="text-blue-600 dark:text-zinc-200" />
-              Ship Order with Shiprocket
+              Dispatch / Ship via Shiprocket
             </DialogTitle>
             <DialogDescription className="text-xs sm:text-sm text-muted-foreground">
-              Verify parcel dimensions, pickup hub, and automation options before creating the shipment.
+              Edit package weight &amp; dimensions, optionally check live rates for pincode{' '}
+              <strong className="font-mono text-foreground">{order.address?.pincode || 'N/A'}</strong>, and dispatch.
             </DialogDescription>
           </DialogHeader>
 
@@ -2209,16 +2343,16 @@ export default function AdminOrderDetailsPage() {
               </div>
             )}
 
-            <div>
-              <p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground mb-2">
-                Package Dimensions &amp; Weight
+            <div className="space-y-2.5">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                Package Weight &amp; Dimensions
               </p>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 {[
-                  { label: 'Length', unit: 'cm', value: lengthCm, setter: setLengthCm, min: '1', step: '1' },
-                  { label: 'Breadth', unit: 'cm', value: breadthCm, setter: setBreadthCm, min: '1', step: '1' },
-                  { label: 'Height', unit: 'cm', value: heightCm, setter: setHeightCm, min: '1', step: '1' },
-                  { label: 'Weight', unit: 'kg', value: weightKg, setter: setWeightKg, min: '0.1', step: '0.1' },
+                  { label: 'Package Weight', unit: 'kg', value: weightKg, setter: setWeightKg, min: '0.1', step: '0.1' },
+                  { label: 'Length', unit: 'cm', value: lengthCm, setter: setLengthCm, min: '1', step: '0.5' },
+                  { label: 'Breadth', unit: 'cm', value: breadthCm, setter: setBreadthCm, min: '1', step: '0.5' },
+                  { label: 'Height', unit: 'cm', value: heightCm, setter: setHeightCm, min: '1', step: '0.5' },
                 ].map((field) => (
                   <div key={field.label}>
                     <label className="block text-[11px] font-semibold text-muted-foreground mb-1">
@@ -2241,6 +2375,123 @@ export default function AdminOrderDetailsPage() {
                   </div>
                 ))}
               </div>
+
+              <div className="rounded-xl border border-blue-200/70 dark:border-zinc-700 bg-blue-50/70 dark:bg-zinc-900 px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                <span className="text-slate-700 dark:text-zinc-300 font-medium">
+                  Volumetric Weight = ({Number(lengthCm) || 0} × {Number(breadthCm) || 0} × {Number(heightCm) || 0}) / 5000 ={' '}
+                  <strong className="font-mono text-blue-700 dark:text-white">
+                    {volumetricWeightKg.toFixed(2)} kg
+                  </strong>
+                </span>
+                <span className="font-mono font-bold text-blue-700 dark:text-zinc-200">
+                  Chargeable Slab: {Math.max(Number(weightKg) || 0, volumetricWeightKg).toFixed(2)} kg
+                </span>
+              </div>
+            </div>
+
+            {/* Courier Selection (Optional) with Inline Live Rate Check */}
+            <div className="rounded-2xl border border-border bg-muted/20 p-3.5 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                    Courier Selection (Optional)
+                  </p>
+                  <p className="text-xs font-bold text-foreground mt-0.5">
+                    {selectedCourierObj
+                      ? `${selectedCourierObj.courierName} (${formatCourierRate(Number(selectedCourierObj.rate ?? 0))})`
+                      : 'Auto-select Recommended Courier'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleCheckCourierRates(false)}
+                  disabled={checkingRates || dispatchingCourier}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 hover:bg-blue-50 dark:hover:bg-zinc-800 px-3 py-1.5 text-xs font-bold text-blue-600 dark:text-zinc-100 transition-colors disabled:opacity-50"
+                >
+                  <FaRotate size={10} className={checkingRates ? 'animate-spin' : ''} />
+                  {checkingRates ? 'Checking...' : ratesChecked ? 'Refresh Live Rates' : 'Check Live Rates'}
+                </button>
+              </div>
+
+              <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
+                <label
+                  onClick={() => setSelectedCourierId(null)}
+                  className={`flex items-center justify-between gap-2 p-2.5 rounded-xl border text-xs cursor-pointer transition-colors ${
+                    selectedCourierId == null || selectedCourierId === ''
+                      ? 'bg-blue-500/10 border-blue-500/60 dark:bg-zinc-800 dark:border-zinc-400'
+                      : 'bg-background border-border hover:bg-muted/40'
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <input
+                      type="radio"
+                      name="dispatchCourierSelection"
+                      checked={selectedCourierId == null || selectedCourierId === ''}
+                      onChange={() => setSelectedCourierId(null)}
+                      className="accent-blue-600 dark:accent-white size-3.5 shrink-0"
+                    />
+                    <span className="font-bold text-foreground truncate">
+                      Auto-select Recommended Courier
+                    </span>
+                  </div>
+                  <span className="text-[10px] font-mono font-semibold text-muted-foreground shrink-0">
+                    courierId: null
+                  </span>
+                </label>
+
+                {courierRates.map((c: any) => {
+                  const cId = c.courierCompanyId ?? c.courierId ?? c.id
+                  const isSelected =
+                    selectedCourierId != null &&
+                    selectedCourierId !== '' &&
+                    String(selectedCourierId) === String(cId)
+                  const isRecommended =
+                    serviceabilityMeta?.recommendedCourierId != null &&
+                    String(serviceabilityMeta.recommendedCourierId) === String(cId)
+                  const rateAmount = Number(c.rate ?? 0)
+                  const ratingVal = c.rating != null ? Number(c.rating) : null
+
+                  return (
+                    <label
+                      key={cId}
+                      onClick={() => setSelectedCourierId(cId)}
+                      className={`flex items-center justify-between gap-2 p-2.5 rounded-xl border text-xs cursor-pointer transition-colors ${
+                        isSelected
+                          ? 'bg-blue-500/10 border-blue-500/60 dark:bg-zinc-800 dark:border-zinc-400'
+                          : 'bg-background border-border hover:bg-muted/40'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <input
+                          type="radio"
+                          name="dispatchCourierSelection"
+                          checked={isSelected}
+                          onChange={() => setSelectedCourierId(cId)}
+                          className="accent-blue-600 dark:accent-white size-3.5 shrink-0"
+                        />
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-bold text-foreground truncate">{c.courierName}</span>
+                            {isRecommended && (
+                              <span className="px-1.5 py-0.5 rounded-full text-[9px] font-black uppercase bg-emerald-500/15 text-emerald-700 dark:text-emerald-400">
+                                Recommended
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-[10px] text-muted-foreground">
+                            {c.estimatedDeliveryDays != null ? `${c.estimatedDeliveryDays}d` : 'Est.'}
+                            {c.etd ? ` (${c.etd})` : ''}
+                            {ratingVal != null && !Number.isNaN(ratingVal) ? ` • ★ ${ratingVal.toFixed(1)}` : ''}
+                          </p>
+                        </div>
+                      </div>
+                      <span className="font-black text-foreground shrink-0">
+                        {formatCourierRate(rateAmount)}
+                      </span>
+                    </label>
+                  )
+                })}
+              </div>
             </div>
 
             <div>
@@ -2254,29 +2505,6 @@ export default function AdminOrderDetailsPage() {
                 placeholder="Leave blank to use default Shiprocket warehouse"
                 className="w-full px-3.5 py-2.5 rounded-xl border border-border bg-background text-xs sm:text-sm font-medium text-foreground focus:outline-none focus:ring-2 focus:ring-blue-500/40"
               />
-            </div>
-
-            <div className="rounded-2xl border border-border bg-muted/20 p-3.5 flex items-center justify-between gap-3">
-              <div className="min-w-0">
-                <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
-                  Selected Courier Partner
-                </p>
-                <p className="text-xs sm:text-sm font-bold text-foreground truncate mt-0.5">
-                  {selectedCourierObj
-                    ? `${selectedCourierObj.courierName ?? selectedCourierObj.courier_name} (${formatCourierRate(Number(selectedCourierObj.rate ?? selectedCourierObj.freight_charge ?? 0))})`
-                    : 'Auto-Recommended Courier by Shiprocket'}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setShowDispatchModal(false)
-                  handleCheckCourierRates(true)
-                }}
-                className="text-xs font-bold text-blue-600 dark:text-blue-400 hover:underline shrink-0"
-              >
-                {ratesChecked ? 'Change Courier' : 'Check Rates'}
-              </button>
             </div>
 
             <div className="space-y-2 rounded-2xl border border-border bg-muted/15 p-3.5 text-xs font-semibold text-foreground">
@@ -2343,7 +2571,7 @@ export default function AdminOrderDetailsPage() {
               Live Courier Tracking
             </DialogTitle>
             <DialogDescription className="text-xs sm:text-sm text-muted-foreground">
-              AWB <strong className="font-mono text-foreground">{order.trackingId}</strong> via{' '}
+              AWB <strong className="font-mono text-foreground">{activeAwbCode}</strong> via{' '}
               <strong className="text-foreground">{order.courierPartner || 'Shiprocket'}</strong>
             </DialogDescription>
           </DialogHeader>

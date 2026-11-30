@@ -473,12 +473,23 @@ export const apiClient = {
     axiosInstance.get<ApiResponse<PageResponse<import('./types').DeliveryAgentResponseDTO>>>(`/api/admin/delivery-agents?page=${page}&size=${size}`),
 
   // --- Shiprocket Courier (Admin) ---
-  getCourierServiceability: (deliveryPincode: string, cod = false) =>
-    axiosInstance.get<ApiResponse<import('./types').CourierServiceabilityResponseDTO>>(
-      `/api/admin/orders/courier/serviceability?deliveryPincode=${encodeURIComponent(deliveryPincode)}&cod=${cod}`
-    ),
+  getCourierServiceability: (deliveryPincode: string, cod = false, weight?: number) => {
+    const query = new URLSearchParams({
+      deliveryPincode: String(deliveryPincode),
+      cod: String(cod),
+    })
+    if (weight != null && Number.isFinite(weight) && weight > 0) {
+      query.set('weight', String(weight))
+    }
+    return axiosInstance.get<ApiResponse<import('./types').CourierServiceabilityResponseDTO>>(
+      `/api/admin/orders/courier/serviceability?${query.toString()}`
+    )
+  },
   dispatchCourierOrder: (orderId: string, dto: import('./types').CourierDispatchRequestDTO = {}) =>
-    axiosInstance.post<ApiResponse<OrderResponseDTO>>(`/api/admin/orders/${orderId}/courier/dispatch`, dto),
+    axiosInstance.post<ApiResponse<import('./types').ShiprocketDispatchResponseDTO | OrderResponseDTO>>(
+      `/api/admin/orders/${orderId}/courier/dispatch`,
+      dto
+    ),
   getCourierShippingLabel: (orderId: string) =>
     axiosInstance.post<ApiResponse<any>>(`/api/admin/orders/${orderId}/courier/label`),
   getAdminCourierTracking: (orderId: string) =>

@@ -392,10 +392,12 @@ export interface OrderTrackingSnapshotDTO {
   expectedDeliveryDate?: string | null
   eta?: string | null
   trackingId?: string | null
+  awbCode?: string | null
   courierPartner?: string | null
   shiprocketOrderId?: number | string | null
   shiprocketShipmentId?: number | string | null
   shippingLabelUrl?: string | null
+  labelUrl?: string | null
   courierTrackingUrl?: string | null
   shiprocketStatus?: string | null
   store?: TrackingLocationPointDTO | null
@@ -527,10 +529,12 @@ export interface OrderResponseDTO {
   orderStatus: 'PLACED' | 'CONFIRMED' | 'PACKED' | 'SHIPPED' | 'OUT_FOR_DELIVERY' | 'DELIVERED' | 'CANCELLED' | 'RETURNED' | 'PAYMENT_FAILED'
   deliveryType?: 'HYPERLOCAL' | 'STANDARD'
   trackingId?: string | null
+  awbCode?: string | null
   courierPartner?: string | null
   shiprocketOrderId?: number | string | null
   shiprocketShipmentId?: number | string | null
   shippingLabelUrl?: string | null
+  labelUrl?: string | null
   courierTrackingUrl?: string | null
   shiprocketStatus?: string | null
   deliveryPartnerInfo?: DeliveryPartnerDTO | null
@@ -1028,6 +1032,7 @@ export interface UpdatePincodeRequestDTO {
 
 // --- Shiprocket Courier Dispatch & Tracking ---
 export interface CourierRateOptionDTO {
+  courierId?: number | string
   courierCompanyId: number | string
   courierName: string
   rate: number
@@ -1050,12 +1055,11 @@ export interface CourierServiceabilityResponseDTO {
   estimatedDeliveryDays?: number | string | null
   couriers?: CourierRateOptionDTO[]
   cod?: boolean
-  availableCouriers?: CourierRateOptionDTO[]
-  courierCompanies?: CourierRateOptionDTO[]
+  weight?: number
 }
 
 export interface CourierDispatchRequestDTO {
-  courierId?: number | string
+  courierId?: number | string | null
   pickupLocation?: string
   lengthCm?: number
   breadthCm?: number
@@ -1108,16 +1112,21 @@ export interface ReturnRequestResponseDTO {
   updatedAt?: string
 }
 
-export interface CourierDispatchResponseDTO {
+export interface ShiprocketDispatchResponseDTO {
   shiprocketOrderId?: number | string
   shiprocketShipmentId?: number | string
-  trackingId?: string
-  courierPartner?: string
-  courierTrackingUrl?: string
-  shippingLabelUrl?: string
-  shiprocketStatus?: string
-  status?: string
+  awbCode?: string | null
+  trackingId?: string | null
+  courierPartner?: string | null
+  courierTrackingUrl?: string | null
+  labelUrl?: string | null
+  shippingLabelUrl?: string | null
+  shiprocketStatus?: string | null
+  status?: string | null
+  orderStatus?: string | null
 }
+
+export type CourierDispatchResponseDTO = ShiprocketDispatchResponseDTO
 
 export interface CourierScanActivityDTO {
   date: string
