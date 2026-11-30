@@ -50,7 +50,8 @@ export default function OrdersPage() {
     setPayingOrderId(order.id)
     try {
       sessionStorage.setItem(PENDING_PAYMENT_ORDER_KEY, order.id)
-      const res = await apiClient.retryPayment(order.id)
+      const returnUrl = `${window.location.origin}/orders/${order.id}/payment-status`
+      const res = await apiClient.retryPayment(order.id, returnUrl)
       const payload = ((res.data as any)?.data ?? res.data) as Partial<OrderResponseDTO>
       const paymentUrl = payload?.paymentUrl || (res.data as any)?.paymentUrl
       if (paymentUrl) {
@@ -226,7 +227,7 @@ export default function OrdersPage() {
                       )}
                     </div>
                     <p className="text-muted-foreground">
-                      UPI refunds usually reflect within minutes; Cards/NetBanking take 5–7 business days.
+                      UPI refunds reflect quickly; Cards/NetBanking take 5–7 business days.
                     </p>
                   </div>
                 )}

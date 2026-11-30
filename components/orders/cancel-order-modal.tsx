@@ -91,12 +91,12 @@ export function CancelOrderModal({
                   Automatic Pine Labs Refund ({formatINR(order.totalAmount)})
                 </p>
                 <p className="text-muted-foreground leading-relaxed">
-                  Cancelling this order will automatically refund{' '}
+                  Cancelling this order will automatically initiate a refund of{' '}
                   <strong className="text-foreground">{formatINR(order.totalAmount)}</strong> to your
-                  original UPI / Card payment method.
+                  original payment method via Pine Labs.
                 </p>
                 <p className="text-[11px] text-muted-foreground/90">
-                  UPI refunds usually reflect within minutes; Cards/NetBanking take 5–7 business days.
+                  UPI refunds reflect quickly; Cards/NetBanking take 5–7 business days.
                 </p>
               </div>
             </div>

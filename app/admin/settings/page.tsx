@@ -364,30 +364,45 @@ export default function AdminSettingsPage() {
         <div className="rounded-2xl border border-border bg-card p-6 shadow-xs space-y-6">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-border pb-4">
             <div className="space-y-1.5">
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/15 border border-amber-500/30 px-3 py-1 text-[11px] font-black uppercase tracking-wider text-amber-700 dark:text-amber-400">
-                Currently Paused (Standard Delivery Active)
-              </span>
+              {settings.hyperlocalEnabled === false && (
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/15 border border-amber-500/30 px-3 py-1 text-[11px] font-black uppercase tracking-wider text-amber-700 dark:text-amber-400">
+                  Hyperlocal Paused (HYPERLOCAL_ENABLED=false)
+                </span>
+              )}
               <div className="flex items-center gap-2 pt-0.5">
                 <FaBolt size={18} className="text-orange-500 shrink-0" />
                 <div>
                   <h2 className="text-lg font-bold text-foreground">Hyperlocal &amp; Standard Delivery Controls</h2>
                   <p className="text-xs text-muted-foreground font-medium">
-                    Hyperlocal delivery is currently paused — storefront checkout uses Standard Courier Delivery (3–5 business days).
+                    {settings.hyperlocalEnabled === false
+                      ? 'Hyperlocal delivery is currently paused (HYPERLOCAL_ENABLED=false); all orders use Standard Courier Delivery.'
+                      : 'Configure Hyperlocal Express rider dispatch alongside Standard Courier Delivery.'}
                   </p>
                 </div>
               </div>
             </div>
-            <div className="flex items-center gap-3 bg-muted/40 px-3.5 py-2 rounded-xl border border-border shrink-0 opacity-75">
+            <div
+              className={`flex items-center gap-3 bg-muted/40 px-3.5 py-2 rounded-xl border border-border shrink-0 ${
+                settings.hyperlocalEnabled === false ? 'opacity-75' : ''
+              }`}
+            >
               <div>
                 <span className="text-xs font-bold text-foreground block">Hyperlocal Express</span>
-                <span className="text-[10px] font-bold uppercase tracking-wider text-amber-600 dark:text-amber-400">
-                  Paused
+                <span
+                  className={`text-[10px] font-bold uppercase tracking-wider ${
+                    settings.hyperlocalEnabled === false
+                      ? 'text-amber-600 dark:text-amber-400'
+                      : 'text-emerald-600 dark:text-emerald-400'
+                  }`}
+                >
+                  {settings.hyperlocalEnabled === false ? 'Paused' : 'Active'}
                 </span>
               </div>
               <Switch
-                checked={false}
-                disabled
-                aria-label="Hyperlocal Express (Currently Paused)"
+                checked={Boolean(settings.hyperlocalEnabled)}
+                disabled={settings.hyperlocalEnabled === false}
+                onCheckedChange={(val) => update('hyperlocalEnabled', val)}
+                aria-label="Hyperlocal Express"
               />
             </div>
           </div>

@@ -3,22 +3,27 @@ import type { NextRequest } from 'next/server'
 
 /**
  * Intercepts browser form POST callbacks returned by Pine Labs Plural to `/payment/callback`
- * and converts them into a 303 GET redirect so `app/payment/callback/page.tsx` renders cleanly.
+ * or `/orders/[id]/payment-status` and converts them into a 303 GET redirect.
  */
 export async function proxy(request: NextRequest) {
-  if (request.method === 'POST' && request.nextUrl.pathname === '/payment/callback') {
-    const target = new URL('/payment/callback', request.url)
+  const { pathname } = request.nextUrl
+  const isPaymentCallback =
+    pathname === '/payment/callback' ||
+    /^\/orders\/[^/]+\/payment-status$/.test(pathname)
+
+  if (request.method === 'POST' && isPaymentCallback) {
+    const target = new URL(pathname, request.url)
     try {
       const formData = await request.formData()
       const explicitOrderId =
         formData.get('orderId')?.toString() ||
         formData.get('merchant_order_reference')?.toString() ||
         ''
-      if (explicitOrderId.trim()) {
+      if (pathname === '/payment/callback' && explicitOrderId.trim()) {
         target.searchParams.set('orderId', explicitOrderId.trim())
       }
     } catch {
-      // Proceed with clean GET redirect; client falls back to sessionStorage pendingPaymentOrderId
+      // Proceed with clean GET redirect; client falls back to route param or sessionStorage
     }
     return NextResponse.redirect(target, 303)
   }
@@ -27,5 +32,5 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ['/payment/callback'],
+  matcher: ['/payment/callback', '/orders/:path*/payment-status'],
 }

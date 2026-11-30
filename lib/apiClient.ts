@@ -408,8 +408,28 @@ export const apiClient = {
     axiosInstance.put<ApiResponse<OrderResponseDTO>>(`/api/admin/orders/${orderId}/status`, dto),
   syncAdminOrderRefund: (orderId: string) =>
     axiosInstance.post<ApiResponse<OrderResponseDTO>>(`/api/admin/orders/${orderId}/refund/sync`),
-  retryAdminOrderRefund: (orderId: string) =>
-    axiosInstance.post<ApiResponse<OrderResponseDTO>>(`/api/admin/orders/${orderId}/refund/retry`),
+  retryAdminOrderRefund: (orderId: string, reason?: string) => {
+    const query = reason?.trim() ? `?reason=${encodeURIComponent(reason.trim())}` : ''
+    return axiosInstance.post<ApiResponse<OrderResponseDTO>>(`/api/admin/orders/${orderId}/refund/retry${query}`)
+  },
+  getAdminReturns: (page = 0, size = 20, status?: string) => {
+    const query = new URLSearchParams({ page: String(page), size: String(size) })
+    if (status && status !== 'ALL') query.set('status', status)
+    return axiosInstance.get<
+      ApiResponse<
+        PageResponse<import('./types').ReturnRequestResponseDTO> |
+        import('./types').ReturnRequestResponseDTO[]
+      >
+    >(`/api/admin/returns?${query.toString()}`)
+  },
+  updateAdminReturnStatus: (
+    returnId: string,
+    dto: { status: string; remarks?: string; reason?: string }
+  ) =>
+    axiosInstance.put<ApiResponse<import('./types').ReturnRequestResponseDTO>>(
+      `/api/admin/returns/${returnId}/status`,
+      dto
+    ),
   assignAdminOrderPartner: (orderId: string, deliveryPartnerId: string) =>
     axiosInstance.post<ApiResponse<OrderResponseDTO>>(`/api/admin/orders/${orderId}/assign-partner`, { deliveryPartnerId }),
   autoDispatchAdminOrder: (orderId: string) =>
@@ -538,8 +558,12 @@ export const apiClient = {
   verifyPayment: (orderId: string) =>
     axiosInstance.post<ApiResponse<import('./types').OrderResponseDTO>>(`/api/user/orders/${orderId}/verify-payment`),
 
-  retryPayment: (orderId: string) =>
-    axiosInstance.post<ApiResponse<import('./types').OrderResponseDTO>>(`/api/user/orders/${orderId}/retry-payment`),
+  retryPayment: (orderId: string, returnUrl?: string) => {
+    const query = returnUrl ? `?returnUrl=${encodeURIComponent(returnUrl)}` : ''
+    return axiosInstance.post<ApiResponse<import('./types').OrderResponseDTO>>(
+      `/api/user/orders/${orderId}/retry-payment${query}`
+    )
+  },
 
   cancelOrder: (orderId: string, reason: string) =>
     axiosInstance.post<ApiResponse<import('./types').OrderResponseDTO>>(`/api/user/orders/${orderId}/cancel`, { reason }),

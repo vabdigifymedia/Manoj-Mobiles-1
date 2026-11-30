@@ -2383,7 +2383,7 @@ const uploadFilesParallel = async (
                 </div>
                 <div className="flex items-center justify-between rounded-lg border border-border bg-muted/40 px-3.5 py-2 text-xs">
                   <span className="font-semibold text-muted-foreground">Payment Eligibility</span>
-                  <span className="font-bold text-rose-600 dark:text-rose-400">COD disabled globally (Online Prepaid Only)</span>
+                  <span className="font-bold text-rose-600 dark:text-rose-400">Disabled — COD turned off globally</span>
                 </div>
                 <div className="flex gap-2 justify-end pt-2">
                   <button type="button" onClick={() => { 

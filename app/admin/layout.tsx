@@ -27,6 +27,7 @@ import {
   FaCreditCard,
   FaStar,
   FaArrowUpRightFromSquare,
+  FaArrowRotateLeft,
 } from 'react-icons/fa6'
 import { PanelLeftClose, PanelLeftOpen, Sun, Moon } from 'lucide-react'
 import { AuthProvider, useAuth } from '@/lib/auth-context'
@@ -147,6 +148,7 @@ function AdminShell({ children }: { children: React.ReactNode }) {
         title: 'Sales & Orders',
         items: [
           { label: 'Orders', icon: FaBagShopping, href: '/admin/orders' },
+          { label: 'Returns', icon: FaArrowRotateLeft, href: '/admin/returns' },
           {
             label: 'Bulk Inquiry',
             icon: FaBoxesPacking,

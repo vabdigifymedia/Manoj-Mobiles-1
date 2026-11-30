@@ -320,7 +320,8 @@ export function PaymentStatusVerifier({ orderIdFromRoute }: PaymentStatusVerifie
 
     try {
       sessionStorage.setItem(PENDING_PAYMENT_ORDER_KEY, resolvedOrderId)
-      const res = await apiClient.retryPayment(resolvedOrderId)
+      const retryReturnUrl = `${window.location.origin}/orders/${resolvedOrderId}/payment-status`
+      const res = await apiClient.retryPayment(resolvedOrderId, retryReturnUrl)
       const payload = ((res.data as any)?.data ?? res.data) as PaymentVerifyPayload
       const nextPaymentUrl = payload?.paymentUrl || (res.data as any)?.paymentUrl
 
@@ -518,7 +519,7 @@ export function PaymentStatusVerifier({ orderIdFromRoute }: PaymentStatusVerifie
               href={trackingHref}
               className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-primary px-6 py-3.5 text-sm font-black text-primary-foreground shadow-sm hover:bg-primary/90 transition-colors"
             >
-              <FaTruckFast size={15} /> Track Order <FaArrowRight size={13} />
+              <FaTruckFast size={15} /> View / Track Order <FaArrowRight size={13} />
             </Link>
             <Link
               href={orderDetailHref}
@@ -593,7 +594,7 @@ export function PaymentStatusVerifier({ orderIdFromRoute }: PaymentStatusVerifie
                 </>
               ) : (
                 <>
-                  <FaCreditCard size={14} /> Complete Payment Now
+                  <FaCreditCard size={14} /> Complete Payment
                 </>
               )}
             </button>
@@ -695,11 +696,11 @@ export function PaymentStatusVerifier({ orderIdFromRoute }: PaymentStatusVerifie
           </span>
 
           <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-foreground">
-            Payment Failed or Cancelled — No money deducted / Auto-restocked
+            Payment Failed — Stock Released
           </h1>
           <p className="mt-3 text-sm text-muted-foreground leading-relaxed">
             {order?.message ||
-              'Your Pine Labs transaction could not be completed. If any amount was temporarily held by your bank, it will be refunded automatically within 5–7 business days.'}
+              'No order was confirmed and stock has been automatically restocked. No money was deducted (any temporary bank hold will auto-refund).'}
           </p>
 
           <div className="mt-7 rounded-2xl border border-rose-200 dark:border-zinc-800 bg-white dark:bg-zinc-950/50 p-5 text-left space-y-3">
@@ -731,7 +732,7 @@ export function PaymentStatusVerifier({ orderIdFromRoute }: PaymentStatusVerifie
               onClick={handlePlaceFreshOrder}
               className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-rose-600 hover:bg-rose-700 px-6 py-3.5 text-sm font-black text-white shadow-sm transition-colors"
             >
-              <FaRotateLeft size={14} /> Retry / Reorder
+              <FaRotateLeft size={14} /> Shop Again / Reorder
             </button>
             <Link
               href="/account/orders"

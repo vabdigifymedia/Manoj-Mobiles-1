@@ -343,12 +343,12 @@ export default function AdminLocationsPage() {
                 <div className="flex flex-wrap items-center gap-2">
                   <p className="text-sm font-bold">Cash on Delivery</p>
                   <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full bg-rose-500/15 text-rose-600 dark:text-rose-400">
-                    COD disabled globally
+                    Disabled — COD turned off globally
                   </span>
                 </div>
                 <p className="text-xs text-muted-foreground mt-0.5">All orders are Prepaid Online via Pine Labs.</p>
               </div>
-              <Switch checked={false} disabled aria-label="COD disabled globally" />
+              <Switch checked={false} disabled aria-label="Disabled — COD turned off globally" />
             </div>
             <div className="flex items-center justify-between p-4 bg-muted/30 rounded-xl border border-border">
               <div>

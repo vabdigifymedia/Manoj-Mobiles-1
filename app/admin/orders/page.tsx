@@ -306,8 +306,19 @@ export default function AdminOrdersPage() {
                 const isSelected = selectedOrderIds.has(order.id)
                 const meta = metaByOrderId[order.id]
                 const addrProfile = order.address?.id ? profilesByAddressId[order.address.id] : undefined
-                const customerName = meta?.customer?.fullName || addrProfile?.fullName || 'Not Available'
-                const customerPhone = meta?.customer?.mobile || addrProfile?.mobile || 'Not Available'
+                const customerName =
+                  order.customerName ||
+                  meta?.customer?.fullName ||
+                  order.address?.recipientName ||
+                  addrProfile?.fullName ||
+                  'Not Available'
+                const customerPhone =
+                  order.customerPhone ||
+                  meta?.customer?.mobile ||
+                  order.address?.phone ||
+                  addrProfile?.mobile ||
+                  'Not Available'
+                const customerEmail = order.customerEmail || meta?.customer?.email || addrProfile?.email || null
                 const invoiceNo = meta?.invoiceNumber || order.invoiceNumber || null
 
                 return (
@@ -325,7 +336,7 @@ export default function AdminOrdersPage() {
                       <div className="text-xs sm:text-sm">{order.orderNumber}</div>
                       <div className="text-[11px] text-muted-foreground font-normal mt-0.5">{order.orderItems?.length || 0} items</div>
                     </td>
-                    <td className="px-3 py-3 max-w-[175px]">
+                    <td className="px-3 py-3 max-w-[200px]">
                       <div className="flex items-center gap-1.5 font-bold text-foreground text-xs sm:text-sm">
                         <FaUser size={10} className="text-blue-600 shrink-0" />
                         <span className="truncate">{customerName}</span>
@@ -333,6 +344,16 @@ export default function AdminOrdersPage() {
                       <div className="text-[11px] text-muted-foreground mt-0.5 font-mono truncate">
                         {customerPhone}
                       </div>
+                      {customerEmail && (
+                        <div className="text-[10px] text-muted-foreground truncate" title={customerEmail}>
+                          {customerEmail}
+                        </div>
+                      )}
+                      {order.userId && (
+                        <div className="text-[10px] text-muted-foreground font-mono truncate" title={order.userId}>
+                          UID: {order.userId}
+                        </div>
+                      )}
                     </td>
                     <td className="px-3 py-3 text-muted-foreground whitespace-nowrap">
                       <div className="font-medium text-foreground text-xs">
@@ -343,8 +364,13 @@ export default function AdminOrdersPage() {
                       </div>
                     </td>
                     <td className="px-3 py-3 whitespace-nowrap">
-                      <div className="text-xs font-bold text-foreground">
-                        {order.paymentMethod === 'COD' ? 'COD' : 'Online'}
+                      <div className="text-xs font-bold text-foreground flex items-center gap-1.5">
+                        <span>{order.paymentMethod === 'COD' ? 'COD' : 'Online'}</span>
+                        {order.paymentMode && (
+                          <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 dark:bg-zinc-800 text-muted-foreground uppercase">
+                            {order.paymentMode}
+                          </span>
+                        )}
                       </div>
                       {(() => {
                         const pBadge = getAdminPaymentStatusBadge(order.paymentStatus)

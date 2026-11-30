@@ -210,7 +210,7 @@ export function extractStateFromAddress(address?: string | null): string {
 export function buildCombinedAddressLine(parts: {
   houseNumber?: string
   streetArea?: string
-  landmark?: string
+  landmark?: string | null
   addressLine?: string
 }): string {
   const house = (parts.houseNumber || '').trim()
@@ -223,11 +223,11 @@ export function buildCombinedAddressLine(parts: {
 }
 
 export function parseStructuredAddress(
-  orderAddress?: Partial<StructuredAddressSnapshot> | null,
-  storedAddress?: Partial<StructuredAddressSnapshot> | null
+  orderAddress?: (Omit<Partial<StructuredAddressSnapshot>, 'landmark'> & { landmark?: string | null }) | null,
+  storedAddress?: (Omit<Partial<StructuredAddressSnapshot>, 'landmark'> & { landmark?: string | null }) | null
 ): StructuredAddressSnapshot {
   const rawLine = (storedAddress?.addressLine || orderAddress?.addressLine || '').trim()
-  let landmark = (storedAddress?.landmark || '').trim() || undefined
+  let landmark = (storedAddress?.landmark || orderAddress?.landmark || '').trim() || undefined
 
   if (!landmark && rawLine) {
     const landmarkMatch = rawLine.match(/(?:Landmark\s*:\s*|Near\s+)([^,]+)$/i)
@@ -315,9 +315,17 @@ export function resolveOrderInvoiceData(params: {
   const { order, metadata, variantMetaById = {}, seller } = params
 
   const customer: CustomerInfoSnapshot = {
-    fullName: metadata?.customer?.fullName?.trim() || '',
-    mobile: metadata?.customer?.mobile?.trim() || '',
-    email: metadata?.customer?.email?.trim() || '',
+    fullName:
+      metadata?.customer?.fullName?.trim() ||
+      order.customerName?.trim() ||
+      order.address?.recipientName?.trim() ||
+      '',
+    mobile:
+      metadata?.customer?.mobile?.trim() ||
+      order.customerPhone?.trim() ||
+      order.address?.phone?.trim() ||
+      '',
+    email: metadata?.customer?.email?.trim() || order.customerEmail?.trim() || '',
   }
 
   const shippingAddress = parseStructuredAddress(order.address, metadata?.shippingAddress)
@@ -348,7 +356,7 @@ export function resolveOrderInvoiceData(params: {
     const lineSelling = round2(Number(item.subtotal || unitPrice * qty))
     const mrpUnit = savedMeta?.mrp && savedMeta.mrp > unitPrice ? round2(savedMeta.mrp) : unitPrice
     const productDiscount = mrpUnit > unitPrice ? round2((mrpUnit - unitPrice) * qty) : 0
-    const sku = savedMeta?.sku?.trim() || ''
+    const sku = (savedMeta?.sku || item.sku || '').trim()
     const taxRatePercent =
       savedMeta?.gstPercent != null && Number(savedMeta.gstPercent) > 0
         ? Number(savedMeta.gstPercent)

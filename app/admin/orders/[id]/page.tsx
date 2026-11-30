@@ -24,24 +24,41 @@ import {
 } from '@/lib/invoiceCalculator'
 import { downloadInvoicePdf } from '@/lib/invoicePdf'
 import { InvoicePreviewModal, InvoiceDocumentSheet, printInvoiceSheet } from '@/components/orders/invoice-preview-modal'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Select, SelectContent, SelectItem, SelectTrigger } from '@/components/ui/select'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog'
-import { getAdminPaymentStatusBadge, getPgTransactionId } from '@/lib/orderStatusDisplay'
+import { getAdminPaymentStatusBadge, getCustomerOrderStatusBadge, getPgTransactionId } from '@/lib/orderStatusDisplay'
 import TrackingTimeline from '@/components/ui/order-history'
 import { HyperlocalTracker } from '@/components/order/HyperlocalTracker'
-import { StandardTracker } from '@/components/order/StandardTracker'
-import { ClipboardCheck, Package, Ship, Bike, Home } from 'lucide-react'
+import { ClipboardCheck, Package, Ship, Bike, Home, SlidersHorizontal, History } from 'lucide-react'
 import { fetchRoadRoute, calculateBearing } from '@/lib/googleMapsConfig'
 import {
-  FaChevronLeft, FaClock, FaTruck,
-  FaMotorcycle, FaWallet, FaMapPin, FaFileInvoice,
-  FaCircleCheck, FaTriangleExclamation, FaBox, FaBolt,
-  FaLocationCrosshairs, FaArrowUpRightFromSquare, FaRotate,
-  FaWeightHanging, FaRulerCombined, FaTag, FaCopy, FaDownload,
-  FaTruckFast, FaUser, FaPhone, FaEnvelope, FaPrint, FaEye, FaSpinner,
+  FaChevronLeft,
+  FaClock,
+  FaTruck,
+  FaMotorcycle,
+  FaWallet,
+  FaMapPin,
+  FaFileInvoice,
+  FaCircleCheck,
+  FaTriangleExclamation,
+  FaBox,
+  FaBolt,
+  FaLocationCrosshairs,
+  FaArrowUpRightFromSquare,
+  FaRotate,
+  FaRulerCombined,
+  FaCopy,
+  FaDownload,
+  FaTruckFast,
+  FaUser,
+  FaPhone,
+  FaEnvelope,
+  FaPrint,
+  FaEye,
+  FaSpinner,
 } from 'react-icons/fa6'
 
-const statusOrder = ['PLACED', 'CONFIRMED', 'PACKED', 'SHIPPED', 'OUT_FOR_DELIVERY', 'DELIVERED'];
+const statusOrder = ['PLACED', 'CONFIRMED', 'PACKED', 'SHIPPED', 'OUT_FOR_DELIVERY', 'DELIVERED']
 
 export default function AdminOrderDetailsPage() {
   const { id } = useParams() as { id: string }
@@ -61,7 +78,7 @@ export default function AdminOrderDetailsPage() {
   const simulationIntervalRef = useRef<NodeJS.Timeout | null>(null)
   const simulationStepRef = useRef(0)
 
-  // --- Shiprocket Courier State ---
+  // --- Shiprocket Courier State & Modals ---
   const [lengthCm, setLengthCm] = useState<number | string>(20)
   const [breadthCm, setBreadthCm] = useState<number | string>(15)
   const [heightCm, setHeightCm] = useState<number | string>(10)
@@ -70,6 +87,10 @@ export default function AdminOrderDetailsPage() {
   const [courierRates, setCourierRates] = useState<CourierRateOptionDTO[]>([])
   const [selectedCourierId, setSelectedCourierId] = useState<number | string>('')
   const [ratesChecked, setRatesChecked] = useState(false)
+  const [pickupLocation, setPickupLocation] = useState('')
+  const [assignAwb, setAssignAwb] = useState(true)
+  const [schedulePickup, setSchedulePickup] = useState(true)
+  const [generateLabel, setGenerateLabel] = useState(true)
   const [dispatchingCourier, setDispatchingCourier] = useState(false)
   const [generatingLabel, setGeneratingLabel] = useState(false)
   const [refreshingCourierTracking, setRefreshingCourierTracking] = useState(false)
@@ -77,6 +98,13 @@ export default function AdminOrderDetailsPage() {
   const [courierError, setCourierError] = useState<string | null>(null)
   const [courierSuccess, setCourierSuccess] = useState<string | null>(null)
   const [copiedAwb, setCopiedAwb] = useState(false)
+
+  // Workflow Modals
+  const [showRatesModal, setShowRatesModal] = useState(false)
+  const [showDispatchModal, setShowDispatchModal] = useState(false)
+  const [showTrackingModal, setShowTrackingModal] = useState(false)
+  const [showHyperlocalModal, setShowHyperlocalModal] = useState(false)
+  const [showAllAuditHistory, setShowAllAuditHistory] = useState(false)
 
   // --- Resolved Customer Details & Automatic Invoice State ---
   const [resolvedInvoice, setResolvedInvoice] = useState<ResolvedOrderInvoiceData | null>(null)
@@ -88,6 +116,7 @@ export default function AdminOrderDetailsPage() {
   const [showCancelDialog, setShowCancelDialog] = useState(false)
   const [cancelRemarks, setCancelRemarks] = useState('')
   const [refundActionLoading, setRefundActionLoading] = useState<'sync' | 'retry' | null>(null)
+  const [refundRetryReason, setRefundRetryReason] = useState('')
   const [refundNotice, setRefundNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
 
   useEffect(() => {
@@ -288,10 +317,12 @@ export default function AdminOrderDetailsPage() {
     setRefundActionLoading('retry')
     setRefundNotice(null)
     try {
-      const res = await apiClient.retryAdminOrderRefund(order.id)
+      const reason = refundRetryReason.trim() || undefined
+      const res = await apiClient.retryAdminOrderRefund(order.id, reason)
       const updated = (res.data as any)?.data
       if (updated) setOrder(updated)
       else await fetchOrder()
+      setRefundRetryReason('')
       setRefundNotice({
         type: 'success',
         text: 'Refund retry submitted to Pine Labs.',
@@ -332,17 +363,17 @@ export default function AdminOrderDetailsPage() {
   }
 
   // --- Shiprocket Courier Handlers ---
-  const handleCheckCourierRates = async () => {
+  const handleCheckCourierRates = async (openModal = true) => {
     if (!order?.address?.pincode) {
       setCourierError('Delivery address pincode is required to check courier rates.')
       return
     }
+    if (openModal) setShowRatesModal(true)
     setCheckingRates(true)
     setCourierError(null)
     setCourierSuccess(null)
     try {
-      const isCod = order.paymentMethod === 'COD'
-      const res = await apiClient.getCourierServiceability(order.address.pincode, isCod)
+      const res = await apiClient.getCourierServiceability(order.address.pincode, false)
       const raw = res.data?.data as any
       const list: CourierRateOptionDTO[] =
         raw?.availableCouriers ||
@@ -377,13 +408,18 @@ export default function AdminOrderDetailsPage() {
     try {
       const payload: CourierDispatchRequestDTO = {
         courierId: selectedCourierId || undefined,
+        pickupLocation: pickupLocation.trim() || undefined,
         lengthCm: Number(lengthCm) || 20,
         breadthCm: Number(breadthCm) || 15,
         heightCm: Number(heightCm) || 10,
         weightKg: Number(weightKg) || 0.5,
+        assignAwb,
+        schedulePickup,
+        generateLabel,
       }
-      const res = await apiClient.dispatchCourierOrder(order.id, payload)
-      setCourierSuccess('Order successfully dispatched with Shiprocket! AWB assigned.')
+      await apiClient.dispatchCourierOrder(order.id, payload)
+      setCourierSuccess('Order successfully dispatched with Shiprocket!')
+      setShowDispatchModal(false)
       await fetchOrder()
     } catch (err: any) {
       setCourierError(err.response?.data?.message || 'Failed to dispatch via Shiprocket.')
@@ -450,6 +486,13 @@ export default function AdminOrderDetailsPage() {
     }
   }
 
+  const openTrackingModalAndRefresh = async () => {
+    setShowTrackingModal(true)
+    if (!adminCourierTracking) {
+      await handleRefreshCourierTracking()
+    }
+  }
+
   const handleCopyAwb = (text: string) => {
     navigator.clipboard.writeText(text)
     setCopiedAwb(true)
@@ -459,7 +502,7 @@ export default function AdminOrderDetailsPage() {
   const handleAssignAgent = async () => {
     if (!order || !selectedAgentId) return
     if (order.deliveryType !== 'HYPERLOCAL') {
-      alert("Only HYPERLOCAL orders can be assigned to delivery agents.")
+      alert('Only HYPERLOCAL orders can be assigned to delivery agents.')
       return
     }
     setAssigning(true)
@@ -475,6 +518,7 @@ export default function AdminOrderDetailsPage() {
         type: 'success',
         text: 'Agent assigned, route polyline computed, and WebSocket notification sent.',
       })
+      setShowHyperlocalModal(false)
       await fetchOrder()
     } catch (e: any) {
       console.error(e)
@@ -543,7 +587,6 @@ export default function AdminOrderDetailsPage() {
 
     if (!order) return
 
-    // Pul Pehlad Pur, South Delhi 110044 (Store primary location)
     const baseStoreLat = 28.5135
     const baseStoreLng = 77.2913
     const destLat = order.address?.lat ?? 28.5856
@@ -554,7 +597,6 @@ export default function AdminOrderDetailsPage() {
       text: 'Calculating road route for live rider simulation...',
     })
 
-    // Fetch turn-by-turn road polyline so rider follows the road line exactly
     const roadPoints = await fetchRoadRoute(
       { lat: baseStoreLat, lng: baseStoreLng },
       { lat: destLat, lng: destLng }
@@ -563,7 +605,7 @@ export default function AdminOrderDetailsPage() {
     setIsSimulatingLive(true)
     setDispatchMessage({
       type: 'success',
-      text: 'Continuous rider movement started along the road! Watch the bike glide in real-time on the customer tracking page.',
+      text: 'Continuous rider movement started along the road!',
     })
 
     const totalSteps = roadPoints.length > 2 ? Math.min(60, roadPoints.length) : 30
@@ -599,6 +641,14 @@ export default function AdminOrderDetailsPage() {
     }, 2500)
   }
 
+  const selectedCourierObj = useMemo(() => {
+    if (!selectedCourierId || courierRates.length === 0) return null
+    return courierRates.find((c: any) => {
+      const cId = c.courierCompanyId ?? c.courier_company_id ?? c.id
+      return String(cId) === String(selectedCourierId)
+    }) as any
+  }, [courierRates, selectedCourierId])
+
   if (loading) {
     return (
       <div className="flex-1 flex items-center justify-center min-h-[50vh]">
@@ -611,188 +661,315 @@ export default function AdminOrderDetailsPage() {
     return (
       <div className="flex-1 flex flex-col items-center justify-center min-h-[50vh]">
         <h2 className="text-2xl font-black mb-4">Order Not Found</h2>
-        <Link href="/admin/orders" className="text-primary hover:underline">Return to Orders</Link>
+        <Link href="/admin/orders" className="text-primary hover:underline">
+          Return to Orders
+        </Link>
       </div>
     )
   }
 
-  // Calculate Next Action
-  let nextStep: string | null = null;
-  const currentStatusIdx = statusOrder.indexOf(order.orderStatus);
+  // Next Action
+  let nextStep: string | null = null
+  const currentStatusIdx = statusOrder.indexOf(order.orderStatus)
   if (currentStatusIdx >= 0 && currentStatusIdx < statusOrder.length - 1) {
     nextStep = statusOrder[currentStatusIdx + 1]
     if (order.deliveryType === 'HYPERLOCAL' && nextStep === 'SHIPPED') nextStep = 'OUT_FOR_DELIVERY'
     if (order.deliveryType !== 'HYPERLOCAL' && nextStep === 'OUT_FOR_DELIVERY') nextStep = 'SHIPPED'
   }
 
+  const orderStatusBadge = getCustomerOrderStatusBadge(order)
+  const paymentStatusBadge = getAdminPaymentStatusBadge(order.paymentStatus)
+  const totalQty = (order.orderItems || []).reduce((sum, item) => sum + Number(item.qty || 1), 0)
+
+  const displayName =
+    order.customerName ||
+    activeInvoice?.customer.fullName ||
+    order.address?.recipientName ||
+    'Not Available'
+  const displayPhone =
+    order.customerPhone ||
+    activeInvoice?.customer.mobile ||
+    order.address?.phone ||
+    ''
+  const displayEmail =
+    order.customerEmail ||
+    activeInvoice?.customer.email ||
+    ''
+  const pgTxn = getPgTransactionId(order)
+
+  const canDispatchShiprocket =
+    order.deliveryType === 'STANDARD' &&
+    !order.trackingId &&
+    (order.orderStatus === 'PLACED' || order.orderStatus === 'CONFIRMED' || order.orderStatus === 'PACKED')
+
+  const selectablePartnersList =
+    activePartners.length > 0
+      ? activePartners.map((p) => ({
+          id: p.id,
+          name: p.name,
+          vehicleNo: p.vehicleNo,
+          available: p.isActive,
+        }))
+      : deliveryAgents.map((a) => ({
+          id: a.id,
+          name: a.name,
+          vehicleNo: a.vehicleNo,
+          available: a.isAvailable,
+        }))
+  const selectedPartnerObj = selectablePartnersList.find((item) => item.id === selectedAgentId)
+
+  const statusHistoryList = order.statusHistory || []
+  const visibleAuditHistory = showAllAuditHistory ? statusHistoryList : statusHistoryList.slice(0, 4)
+
   return (
-    <div className="max-w-7xl mx-auto space-y-8 animate-in fade-in duration-500 pb-12">
-
-      {/* HEADER SECTION */}
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-6 bg-white dark:bg-zinc-900 border border-border p-6 sm:p-8 rounded-3xl shadow-sm">
-        <div>
-          <Link href="/admin/orders" className="inline-flex items-center gap-1.5 text-sm font-bold text-muted-foreground hover:text-foreground mb-4 transition-colors">
-            <FaChevronLeft size={12} /> Back to Orders
-          </Link>
-          <div className="flex items-center gap-4 mb-2">
-            <h1 className="text-3xl font-black tracking-tight">Order #{order.orderNumber}</h1>
-            <span className={`px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider ${order.deliveryType === 'HYPERLOCAL' ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-400' : 'bg-blue-100 text-blue-800 dark:bg-blue-500/20 dark:text-blue-400'}`}>
-              {order.deliveryType}
-            </span>
-          </div>
-          <p className="text-sm text-muted-foreground font-medium">Placed on {new Date(order.placedAt).toLocaleString()}</p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2.5">
-          <a
-            href="#customer-info-section"
-            className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-bold border border-border bg-background hover:bg-muted px-3.5 py-2.5 rounded-xl transition-colors"
-          >
-            <FaUser size={12} /> View Customer
-          </a>
-
-          <button
-            type="button"
-            onClick={handlePreviewInvoice}
-            disabled={generatingInvoice || loadingInvoiceMeta}
-            className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-bold border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/50 px-3.5 py-2.5 rounded-xl transition-colors cursor-pointer disabled:opacity-50"
-          >
-            <FaEye size={12} /> View Invoice
-          </button>
-
-          <button
-            type="button"
-            onClick={handleDownloadInvoicePdf}
-            disabled={downloadingPdf || generatingInvoice}
-            className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-bold bg-blue-600 hover:bg-blue-700 text-white px-4 py-2.5 rounded-xl transition-colors shadow-sm cursor-pointer disabled:opacity-50"
-          >
-            {downloadingPdf ? <FaSpinner size={12} className="animate-spin" /> : <FaDownload size={12} />}
-            Download PDF
-          </button>
-
-          <button
-            type="button"
-            onClick={handlePrintInvoice}
-            disabled={generatingInvoice}
-            className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-bold border border-border bg-background hover:bg-muted px-3.5 py-2.5 rounded-xl transition-colors cursor-pointer disabled:opacity-50"
-          >
-            <FaPrint size={12} /> Print
-          </button>
-
-          {order.orderStatus !== 'CANCELLED' && order.orderStatus !== 'DELIVERED' && order.orderStatus !== 'PAYMENT_FAILED' && (
-            <button
-              type="button"
-              onClick={() => setShowCancelDialog(true)}
-              disabled={updatingStatus}
-              className="text-xs sm:text-sm font-bold bg-destructive/10 text-destructive hover:bg-destructive/20 px-4 py-2.5 rounded-xl transition-colors disabled:opacity-50"
-            >
-              Cancel Order
-            </button>
-          )}
-
-          {order.orderStatus !== 'CANCELLED' && nextStep && (
-            nextStep === 'OUT_FOR_DELIVERY' && order.deliveryType === 'HYPERLOCAL' && !order.deliveryPartnerInfo ? (
-              <div className="text-xs sm:text-sm font-bold text-amber-700 bg-amber-100 dark:bg-amber-500/20 dark:text-amber-400 px-4 py-2.5 rounded-xl border border-amber-200 dark:border-amber-500/30 shadow-sm">
-                Assign Delivery Partner to Dispatch
-              </div>
-            ) : (
-              <button
-                onClick={() => handleUpdateStatus(nextStep!)}
-                disabled={updatingStatus}
-                className="text-xs sm:text-sm font-bold bg-primary text-primary-foreground hover:bg-primary/90 px-5 py-2.5 rounded-xl transition-all shadow-sm disabled:opacity-50"
+    <div className="max-w-7xl mx-auto space-y-6 animate-in fade-in duration-300 pb-14">
+      {/* WORKBENCH HEADER */}
+      <div className="bg-white dark:bg-zinc-900 border border-border rounded-2xl p-5 sm:p-6 shadow-xs">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+          {/* Left: Back, Title & Badges */}
+          <div className="space-y-2.5 min-w-0">
+            <div className="flex flex-wrap items-center gap-3 text-xs">
+              <Link
+                href="/admin/orders"
+                className="inline-flex items-center gap-1.5 font-bold text-muted-foreground hover:text-foreground transition-colors"
               >
-                {updatingStatus ? 'Updating...' : `Mark as ${nextStep.replace(/_/g, ' ')}`}
+                <FaChevronLeft size={11} /> Back to Orders
+              </Link>
+              <span className="text-border">•</span>
+              <button
+                type="button"
+                onClick={() => handleCopyValue('orderUuid', order.id)}
+                className="inline-flex items-center gap-1 font-mono text-[11px] text-muted-foreground hover:text-foreground transition-colors"
+                title="Copy internal Order UUID"
+              >
+                <span>ID: {order.id.slice(0, 8)}...</span>
+                {copiedContactField === 'orderUuid' ? (
+                  <FaCircleCheck size={10} className="text-emerald-600" />
+                ) : (
+                  <FaCopy size={10} />
+                )}
               </button>
-            )
-          )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-foreground">
+                Order #{order.orderNumber}
+              </h1>
+              <span className={`px-2.5 py-1 rounded-full text-[11px] font-bold tracking-wide ${orderStatusBadge.className}`}>
+                {orderStatusBadge.label}
+              </span>
+              <span className={`px-2.5 py-1 rounded-full text-[11px] font-bold tracking-wide ${paymentStatusBadge.className}`}>
+                {paymentStatusBadge.label}
+              </span>
+              <span
+                className={`px-2.5 py-1 rounded-full text-[11px] font-bold uppercase tracking-wider ${
+                  order.deliveryType === 'HYPERLOCAL'
+                    ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
+                    : 'bg-blue-500/10 text-blue-700 dark:bg-zinc-800 dark:text-zinc-200'
+                }`}
+              >
+                {order.deliveryType || 'STANDARD'}
+              </span>
+            </div>
+
+            <p className="text-xs sm:text-sm text-muted-foreground font-medium flex flex-wrap items-center gap-x-3 gap-y-1">
+              <span>Placed {new Date(order.placedAt).toLocaleString('en-IN')}</span>
+              <span className="text-border">•</span>
+              <span>{totalQty} item{totalQty === 1 ? '' : 's'}</span>
+              <span className="text-border">•</span>
+              <span className="font-bold text-foreground">{formatINR(order.totalAmount)}</span>
+            </p>
+          </div>
+
+          {/* Right: Clean Action Bar */}
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <div className="inline-flex items-center rounded-xl border border-border bg-muted/30 p-1 gap-0.5">
+              <a
+                href="#customer-info-section"
+                className="inline-flex items-center gap-1.5 text-xs font-bold text-muted-foreground hover:text-foreground hover:bg-background px-2.5 py-1.5 rounded-lg transition-colors"
+                title="Jump to customer card"
+              >
+                <FaUser size={11} />
+                <span className="hidden sm:inline">Customer</span>
+              </a>
+              <button
+                type="button"
+                onClick={handlePreviewInvoice}
+                disabled={generatingInvoice || loadingInvoiceMeta}
+                className="inline-flex items-center gap-1.5 text-xs font-bold text-muted-foreground hover:text-foreground hover:bg-background px-2.5 py-1.5 rounded-lg transition-colors disabled:opacity-50"
+              >
+                <FaEye size={11} />
+                <span>Invoice</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleDownloadInvoicePdf}
+                disabled={downloadingPdf || generatingInvoice}
+                className="inline-flex items-center gap-1.5 text-xs font-bold text-muted-foreground hover:text-foreground hover:bg-background px-2.5 py-1.5 rounded-lg transition-colors disabled:opacity-50"
+              >
+                {downloadingPdf ? <FaSpinner size={11} className="animate-spin" /> : <FaDownload size={11} />}
+                <span>PDF</span>
+              </button>
+              <button
+                type="button"
+                onClick={handlePrintInvoice}
+                disabled={generatingInvoice}
+                className="inline-flex items-center gap-1.5 text-xs font-bold text-muted-foreground hover:text-foreground hover:bg-background px-2.5 py-1.5 rounded-lg transition-colors disabled:opacity-50"
+              >
+                <FaPrint size={11} />
+              </button>
+            </div>
+
+            {order.orderStatus !== 'CANCELLED' &&
+              order.orderStatus !== 'DELIVERED' &&
+              order.orderStatus !== 'PAYMENT_FAILED' && (
+                <button
+                  type="button"
+                  onClick={() => setShowCancelDialog(true)}
+                  disabled={updatingStatus}
+                  className="text-xs font-bold border border-destructive/30 bg-destructive/5 text-destructive hover:bg-destructive/15 px-3.5 py-2.5 rounded-xl transition-colors disabled:opacity-50"
+                >
+                  Cancel Order
+                </button>
+              )}
+
+            {order.orderStatus !== 'CANCELLED' &&
+              order.orderStatus !== 'PAYMENT_FAILED' &&
+              nextStep && (
+                nextStep === 'OUT_FOR_DELIVERY' &&
+                order.deliveryType === 'HYPERLOCAL' &&
+                !order.deliveryPartnerInfo ? (
+                  <button
+                    type="button"
+                    onClick={() => setShowHyperlocalModal(true)}
+                    className="text-xs font-bold text-amber-700 bg-amber-100 hover:bg-amber-200/80 dark:bg-amber-500/20 dark:text-amber-300 px-4 py-2.5 rounded-xl border border-amber-300/60 dark:border-amber-500/30 transition-colors"
+                  >
+                    Assign Rider to Dispatch
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => handleUpdateStatus(nextStep!)}
+                    disabled={updatingStatus}
+                    className="text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white dark:bg-white dark:hover:bg-zinc-200 dark:text-zinc-950 px-4 py-2.5 rounded-xl transition-colors shadow-xs disabled:opacity-50"
+                  >
+                    {updatingStatus ? 'Updating...' : `Mark ${nextStep.replace(/_/g, ' ')}`}
+                  </button>
+                )
+              )}
+          </div>
         </div>
       </div>
 
-      {/* HORIZONTAL PROGRESS TRACKER */}
-      <div className="bg-white dark:bg-zinc-900 border border-border p-6 sm:p-10 rounded-3xl shadow-sm">
-        <h4 className="font-bold text-sm uppercase tracking-wider text-muted-foreground mb-4">Order Status</h4>
-        <div className="overflow-x-auto hide-scrollbar w-full pt-4">
-          <div className="min-w-[500px]">
+      {/* COMPACT ORDER TIMELINE STRIP */}
+      <div className="bg-white dark:bg-zinc-900 border border-border px-5 py-5 sm:px-7 rounded-2xl shadow-xs">
+        <div className="flex items-center justify-between mb-3">
+          <h2 className="font-bold text-xs uppercase tracking-wider text-muted-foreground">
+            Fulfillment Progress
+          </h2>
+          {order.expectedDeliveryDate && (
+            <span className="text-xs font-semibold text-muted-foreground">
+              Est. Delivery: <strong className="text-foreground">{new Date(order.expectedDeliveryDate).toLocaleDateString('en-IN')}</strong>
+            </span>
+          )}
+        </div>
+        <div className="overflow-x-auto hide-scrollbar w-full pt-1">
+          <div className="min-w-[520px]">
             <TrackingTimeline
               direction="horizontal"
               items={(order.deliveryType === 'HYPERLOCAL'
                 ? ['PLACED', 'CONFIRMED', 'PACKED', 'OUT_FOR_DELIVERY', 'DELIVERED']
                 : ['PLACED', 'CONFIRMED', 'PACKED', 'SHIPPED', 'OUT_FOR_DELIVERY', 'DELIVERED']
               ).map((step, idx) => {
-                const currentIdx = statusOrder.indexOf(order.orderStatus);
-                const stepIdx = statusOrder.indexOf(step);
-                const isCompleted = currentIdx >= stepIdx || (order.orderStatus === 'DELIVERED');
-                const isCurrent = currentIdx === stepIdx && order.orderStatus !== 'DELIVERED';
-                const isNext = currentIdx === stepIdx - 1;
+                const currentIdx = statusOrder.indexOf(order.orderStatus)
+                const stepIdx = statusOrder.indexOf(step)
+                const isCompleted = currentIdx >= stepIdx || order.orderStatus === 'DELIVERED'
+                const isNext = currentIdx === stepIdx - 1
 
-                let status: 'completed' | 'in-progress' | 'pending' = 'pending';
-                if (isCompleted) {
-                  status = 'completed';
-                } else if (isNext && order.orderStatus !== 'CANCELLED') {
-                  status = 'in-progress';
-                }
+                let status: 'completed' | 'in-progress' | 'pending' = 'pending'
+                if (isCompleted) status = 'completed'
+                else if (isNext && order.orderStatus !== 'CANCELLED' && order.orderStatus !== 'PAYMENT_FAILED') status = 'in-progress'
 
-                let stepIcon;
-                const iconClass = "h-4 w-4";
+                let stepIcon
+                const iconClass = 'h-4 w-4'
                 switch (step) {
-                  case 'PLACED': stepIcon = <ClipboardCheck className={iconClass} />; break;
-                  case 'CONFIRMED': stepIcon = <FaCircleCheck className={iconClass} />; break;
-                  case 'PACKED': stepIcon = <Package className={iconClass} />; break;
-                  case 'SHIPPED': stepIcon = <Ship className={iconClass} />; break;
-                  case 'OUT_FOR_DELIVERY': stepIcon = <Bike className={iconClass} />; break;
-                  case 'DELIVERED': stepIcon = <Home className={iconClass} />; break;
+                  case 'PLACED':
+                    stepIcon = <ClipboardCheck className={iconClass} />
+                    break
+                  case 'CONFIRMED':
+                    stepIcon = <FaCircleCheck className={iconClass} />
+                    break
+                  case 'PACKED':
+                    stepIcon = <Package className={iconClass} />
+                    break
+                  case 'SHIPPED':
+                    stepIcon = <Ship className={iconClass} />
+                    break
+                  case 'OUT_FOR_DELIVERY':
+                    stepIcon = <Bike className={iconClass} />
+                    break
+                  case 'DELIVERED':
+                    stepIcon = <Home className={iconClass} />
+                    break
                 }
 
-                let actionNode = undefined;
-                if (order.orderStatus !== 'CANCELLED' && order.orderStatus !== 'DELIVERED') {
+                let actionNode = undefined
+                if (order.orderStatus !== 'CANCELLED' && order.orderStatus !== 'DELIVERED' && order.orderStatus !== 'PAYMENT_FAILED') {
                   if (isNext && order.deliveryType !== 'HYPERLOCAL' && step !== 'OUT_FOR_DELIVERY') {
                     actionNode = (
                       <button
+                        type="button"
                         onClick={() => handleUpdateStatus(step)}
                         disabled={updatingStatus}
-                        className="text-[10px] font-bold bg-primary text-primary-foreground px-3 py-1.5 rounded-full hover:bg-primary/90 hover:scale-105 transition-all shadow-sm whitespace-nowrap"
+                        className="text-[10px] font-bold bg-blue-600 text-white dark:bg-white dark:text-zinc-950 px-2.5 py-1 rounded-full hover:opacity-90 transition-opacity whitespace-nowrap"
                       >
                         {updatingStatus ? '...' : `Mark ${step.split('_')[0]}`}
                       </button>
-                    );
-                  }
-
-                  if (isNext && order.deliveryType === 'HYPERLOCAL' && step === 'OUT_FOR_DELIVERY' && !order.deliveryPartnerInfo) {
-                    actionNode = (
-                      <div className="text-[10px] font-bold text-amber-600 dark:text-amber-400 bg-amber-100 dark:bg-amber-900/30 px-2 py-1 rounded-full border border-amber-200 dark:border-amber-900/50 whitespace-nowrap">
-                        Assign boy
-                      </div>
-                    );
-                  } else if (isNext && order.deliveryType === 'HYPERLOCAL' && step === 'OUT_FOR_DELIVERY' && order.deliveryPartnerInfo) {
-                    actionNode = (
+                    )
+                  } else if (isNext && order.deliveryType === 'HYPERLOCAL' && step === 'OUT_FOR_DELIVERY') {
+                    actionNode = order.deliveryPartnerInfo ? (
                       <button
+                        type="button"
                         onClick={() => handleUpdateStatus(step)}
                         disabled={updatingStatus}
-                        className="text-[10px] font-bold bg-primary text-primary-foreground px-3 py-1.5 rounded-full hover:bg-primary/90 hover:scale-105 transition-all shadow-sm whitespace-nowrap"
+                        className="text-[10px] font-bold bg-blue-600 text-white dark:bg-white dark:text-zinc-950 px-2.5 py-1 rounded-full whitespace-nowrap"
                       >
                         {updatingStatus ? '...' : 'Dispatch'}
                       </button>
-                    );
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setShowHyperlocalModal(true)}
+                        className="text-[10px] font-bold text-amber-700 bg-amber-100 dark:bg-amber-900/30 dark:text-amber-300 px-2.5 py-1 rounded-full whitespace-nowrap"
+                      >
+                        Assign Rider
+                      </button>
+                    )
                   } else if (isNext && step === 'DELIVERED') {
                     actionNode = (
                       <button
+                        type="button"
                         onClick={() => handleUpdateStatus(step)}
                         disabled={updatingStatus}
-                        className="text-[10px] font-bold bg-primary text-primary-foreground px-3 py-1.5 rounded-full hover:bg-primary/90 hover:scale-105 transition-all shadow-sm whitespace-nowrap"
+                        className="text-[10px] font-bold bg-blue-600 text-white dark:bg-white dark:text-zinc-950 px-2.5 py-1 rounded-full whitespace-nowrap"
                       >
                         {updatingStatus ? '...' : 'Mark Delivered'}
                       </button>
-                    );
+                    )
                   }
                 }
 
                 return {
                   id: step,
                   title: step.replace(/_/g, ' '),
-                  date: isCompleted ? (idx === 0 ? new Date(order.placedAt).toLocaleString('en-IN', { month: 'short', day: 'numeric' }) : 'Done') : 'Pending',
+                  date: isCompleted
+                    ? idx === 0
+                      ? new Date(order.placedAt).toLocaleString('en-IN', { month: 'short', day: 'numeric' })
+                      : 'Done'
+                    : 'Pending',
                   status,
                   icon: stepIcon,
-                  actionNode
+                  actionNode,
                 }
               })}
             />
@@ -800,836 +977,979 @@ export default function AdminOrderDetailsPage() {
         </div>
       </div>
 
-      {/* LIVE TRACKING VIEW FOR ADMIN */}
-      {order.orderStatus !== 'CANCELLED' && order.orderStatus !== 'PAYMENT_FAILED' && (
-        order.deliveryType === 'HYPERLOCAL' ? (
+      {/* LIVE MAP TRACKER ONLY FOR HYPERLOCAL (Avoids duplicating Standard Courier card) */}
+      {order.deliveryType === 'HYPERLOCAL' &&
+        order.orderStatus !== 'CANCELLED' &&
+        order.orderStatus !== 'PAYMENT_FAILED' && (
           <HyperlocalTracker order={order} mode="admin" onStatusChange={handleTrackingEvent} />
-        ) : (
-          <StandardTracker order={order} mode="admin" />
-        )
-      )}
+        )}
 
-      {/* TWO COLUMN LAYOUT */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-
-        {/* MAIN COLUMN (65-70%) */}
-        <div className="lg:col-span-2 space-y-8">
-
-          {/* Section 3: Ordered Products */}
-          <div className="bg-white dark:bg-zinc-900 border border-border rounded-3xl overflow-hidden shadow-sm">
-            <div className="p-6 border-b border-border flex items-center justify-between gap-2">
-              <h3 className="text-lg font-black tracking-tight flex items-center gap-2">
-                <FaBox className="text-blue-600" /> Ordered Products ({activeInvoice?.items.length || order.orderItems?.length || 0})
+      {/* BALANCED 12-COL WORKBENCH GRID */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* MAIN WORKBENCH (8 cols) */}
+        <div className="lg:col-span-8 space-y-6">
+          {/* 1. ORDERED PRODUCTS */}
+          <div className="bg-white dark:bg-zinc-900 border border-border rounded-2xl overflow-hidden shadow-xs">
+            <div className="px-6 py-4 border-b border-border flex items-center justify-between gap-2">
+              <h3 className="text-base font-black tracking-tight flex items-center gap-2">
+                <FaBox className="text-blue-600 dark:text-zinc-300" />
+                <span>Ordered Items ({activeInvoice?.items.length || order.orderItems?.length || 0})</span>
               </h3>
+              <span className="text-xs font-semibold text-muted-foreground">
+                Total Units: <strong className="text-foreground">{totalQty}</strong>
+              </span>
             </div>
-            <div className="divide-y divide-border">
-              {(activeInvoice?.items || []).map(item => (
-                <div key={item.id || item.serialNo} className="p-5 sm:p-6 flex flex-col sm:flex-row gap-5 hover:bg-slate-50 dark:hover:bg-zinc-800/50 transition-colors">
-                  <div className="size-20 sm:size-24 bg-muted rounded-2xl flex items-center justify-center shrink-0 overflow-hidden">
-                    {item.primaryImageUrl ? (
-                      <img src={item.primaryImageUrl} alt={item.productName} className="object-cover w-full h-full" />
-                    ) : (
-                      <FaBox className="text-muted-foreground text-2xl" />
-                    )}
-                  </div>
-                  <div className="flex-1 flex flex-col justify-between gap-3">
-                    <div>
-                      <div className="flex flex-wrap items-start justify-between gap-2">
-                        <h4 className="font-bold text-base line-clamp-2">{item.productName}</h4>
-                        <span className="font-mono text-[11px] font-bold px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-zinc-800 text-slate-700 dark:text-zinc-300">
-                          SKU: {item.sku || 'Not Available'}
+
+            <div className="divide-y divide-border/70">
+              {(activeInvoice?.items || []).map((item) => {
+                const rawItem = order.orderItems?.find(
+                  (oi) => oi.id === item.id || oi.variantId === item.variantId
+                )
+                const displaySku = rawItem?.sku || item.sku || 'Not Available'
+                const displayQty = rawItem?.qty ?? item.qty
+                const displayUnitPrice = rawItem?.price ?? item.unitPrice
+                const displaySubtotal = rawItem?.subtotal ?? item.lineTotal
+
+                return (
+                  <div
+                    key={item.id || item.serialNo}
+                    className="px-6 py-4 flex items-center gap-4 hover:bg-muted/20 transition-colors"
+                  >
+                    <div className="size-16 bg-muted rounded-xl flex items-center justify-center shrink-0 overflow-hidden border border-border/50">
+                      {item.primaryImageUrl ? (
+                        <img
+                          src={item.primaryImageUrl}
+                          alt={item.productName}
+                          className="object-cover w-full h-full"
+                        />
+                      ) : (
+                        <FaBox className="text-muted-foreground text-lg" />
+                      )}
+                    </div>
+
+                    <div className="flex-1 min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h4 className="font-bold text-sm sm:text-base text-foreground truncate">
+                          {item.productName}
+                        </h4>
+                        <span className="font-mono text-[11px] font-bold px-2 py-0.5 rounded-md bg-muted text-muted-foreground border border-border/60">
+                          SKU: {displaySku}
                         </span>
                       </div>
-                      <p className="text-sm text-muted-foreground mt-1">Variant: {item.variantName || 'Default'}</p>
-                    </div>
-                    <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-border/50">
-                      <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-muted-foreground">
-                        <span className="bg-muted/60 px-2.5 py-1 rounded-lg">Qty: {item.qty}</span>
-                        <span className="bg-muted/60 px-2.5 py-1 rounded-lg">Unit: {formatINR(item.unitPrice)}</span>
+
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground mt-1">
+                        <span>Variant: {item.variantName || 'Default'}</span>
+                        <span className="text-border">•</span>
+                        <span>
+                          {displayQty} × {formatINR(displayUnitPrice)}
+                        </span>
                         {item.discountAmount > 0 && (
-                          <span className="bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 px-2.5 py-1 rounded-lg">
-                            Discount: -{formatINR(item.discountAmount)}
-                          </span>
+                          <>
+                            <span className="text-border">•</span>
+                            <span className="text-emerald-600 font-semibold">
+                              -{formatINR(item.discountAmount)} off
+                            </span>
+                          </>
                         )}
                         {item.taxRatePercent != null && (
-                          <span className="bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 px-2.5 py-1 rounded-lg">
-                            GST: {item.taxRatePercent}% ({formatINR(item.taxAmount)})
-                          </span>
+                          <>
+                            <span className="text-border">•</span>
+                            <span className="text-blue-600 dark:text-blue-400 font-semibold">
+                              GST {item.taxRatePercent}%
+                            </span>
+                          </>
                         )}
                       </div>
-                      <div className="font-black text-lg">{formatINR(item.lineTotal)}</div>
+                    </div>
+
+                    <div className="text-right shrink-0">
+                      <div className="font-black text-base text-foreground">
+                        {formatINR(displaySubtotal)}
+                      </div>
                     </div>
                   </div>
-                </div>
-              ))}
+                )
+              })}
             </div>
           </div>
 
-          {/* Section 5: Order Summary */}
-          <div className="bg-white dark:bg-zinc-900 border border-border rounded-3xl overflow-hidden shadow-sm">
-            <div className="p-6 border-b border-border bg-slate-50 dark:bg-zinc-950/50 flex items-center justify-between">
-              <h3 className="text-lg font-black tracking-tight">Order Summary</h3>
+          {/* 2. FULFILLMENT & COURIER DISPATCH (Single authoritative shipping block) */}
+          {order.orderStatus !== 'PAYMENT_FAILED' && (
+            <div className="bg-white dark:bg-zinc-900 border border-border rounded-2xl overflow-hidden shadow-xs">
+              <div className="px-6 py-4 border-b border-border flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <span className="grid size-8 place-items-center rounded-xl bg-blue-500/10 text-blue-600 dark:bg-zinc-800 dark:text-zinc-100 shrink-0">
+                    {order.deliveryType === 'HYPERLOCAL' ? (
+                      <FaMotorcycle size={14} />
+                    ) : (
+                      <FaTruckFast size={14} />
+                    )}
+                  </span>
+                  <div>
+                    <h3 className="text-base font-black tracking-tight text-foreground">
+                      {order.deliveryType === 'HYPERLOCAL'
+                        ? 'Hyperlocal Rider Fulfillment'
+                        : 'Shiprocket Courier Fulfillment'}
+                    </h3>
+                    <p className="text-xs text-muted-foreground">
+                      {order.deliveryType === 'HYPERLOCAL'
+                        ? 'Assign a store rider for express local delivery.'
+                        : `Standard courier fulfillment to pincode ${order.address?.pincode || 'N/A'}.`}
+                    </p>
+                  </div>
+                </div>
+
+                {order.deliveryType === 'STANDARD' ? (
+                  order.trackingId ? (
+                    <span className="text-[11px] font-black uppercase tracking-wider px-3 py-1 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
+                      Dispatched
+                    </span>
+                  ) : (
+                    <span className="text-[11px] font-black uppercase tracking-wider px-3 py-1 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-400">
+                      {order.orderStatus === 'CANCELLED' ? 'Cancelled' : 'Ready to Dispatch'}
+                    </span>
+                  )
+                ) : (
+                  <span
+                    className={`text-[11px] font-black uppercase tracking-wider px-3 py-1 rounded-full ${
+                      order.deliveryPartnerInfo
+                        ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                        : 'bg-amber-500/15 text-amber-700 dark:text-amber-400'
+                    }`}
+                  >
+                    {order.deliveryPartnerInfo ? 'Rider Assigned' : 'Unassigned'}
+                  </span>
+                )}
+              </div>
+
+              <div className="p-6 space-y-5">
+                {order.deliveryType === 'STANDARD' ? (
+                  order.trackingId ? (
+                    /* Dispatched Shiprocket State */
+                    <div className="space-y-5">
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                        <div className="rounded-xl border border-border bg-muted/20 p-3.5">
+                          <p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                            Courier Partner
+                          </p>
+                          <p className="text-sm font-black text-foreground mt-1">
+                            {order.courierPartner || 'Shiprocket Standard'}
+                          </p>
+                        </div>
+
+                        <div className="rounded-xl border border-border bg-muted/20 p-3.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                              AWB / Tracking ID
+                            </p>
+                            <button
+                              type="button"
+                              onClick={() => handleCopyAwb(order.trackingId!)}
+                              className="inline-flex items-center gap-1 text-[11px] font-bold text-blue-600 dark:text-blue-400 hover:underline"
+                            >
+                              <FaCopy size={10} />
+                              {copiedAwb ? 'Copied' : 'Copy'}
+                            </button>
+                          </div>
+                          <p className="font-mono text-sm font-black text-foreground mt-1 select-all truncate">
+                            {order.trackingId}
+                          </p>
+                        </div>
+
+                        <div className="rounded-xl border border-border bg-muted/20 p-3.5">
+                          <p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                            Shiprocket Status
+                          </p>
+                          <p className="text-sm font-black text-blue-600 dark:text-blue-400 mt-1">
+                            {order.shiprocketStatus || adminCourierTracking?.shiprocketStatus || 'Dispatched'}
+                          </p>
+                        </div>
+                      </div>
+
+                      {(order.shiprocketOrderId || order.shiprocketShipmentId) && (
+                        <div className="flex flex-wrap items-center gap-4 text-xs text-muted-foreground font-mono">
+                          {order.shiprocketOrderId && (
+                            <span>Shiprocket Order ID: {order.shiprocketOrderId}</span>
+                          )}
+                          {order.shiprocketShipmentId && (
+                            <span>Shipment ID: {order.shiprocketShipmentId}</span>
+                          )}
+                        </div>
+                      )}
+
+                      <div className="flex flex-wrap items-center gap-3">
+                        <button
+                          type="button"
+                          onClick={handleDownloadShippingLabel}
+                          disabled={generatingLabel}
+                          className="inline-flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white dark:bg-white dark:hover:bg-zinc-200 dark:text-zinc-950 font-bold px-4 py-2.5 rounded-xl text-xs transition-colors disabled:opacity-50"
+                        >
+                          <FaDownload size={12} />
+                          {generatingLabel
+                            ? 'Fetching Label...'
+                            : order.shippingLabelUrl
+                              ? 'Download Shipping Label'
+                              : 'Generate & Download Label'}
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={openTrackingModalAndRefresh}
+                          className="inline-flex items-center gap-2 border border-border bg-background hover:bg-muted text-foreground font-bold px-4 py-2.5 rounded-xl text-xs transition-colors"
+                        >
+                          <FaTruckFast size={12} className="text-blue-600 dark:text-zinc-300" />
+                          View Live Courier Scans
+                        </button>
+
+                        {order.courierTrackingUrl && (
+                          <a
+                            href={order.courierTrackingUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-2 border border-border bg-background hover:bg-muted text-foreground font-bold px-4 py-2.5 rounded-xl text-xs transition-colors"
+                          >
+                            <span>Track on Portal</span>
+                            <FaArrowUpRightFromSquare size={11} />
+                          </a>
+                        )}
+                      </div>
+                    </div>
+                  ) : canDispatchShiprocket ? (
+                    /* Pre-dispatch Shiprocket State (Clean summary + modal triggers) */
+                    <div className="space-y-4">
+                      {order.paymentMethod !== 'COD' && order.paymentStatus !== 'SUCCESS' && (
+                        <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-2.5 text-xs font-bold text-amber-800 dark:text-amber-300 flex items-center gap-2">
+                          <FaTriangleExclamation className="shrink-0" />
+                          <span>
+                            Payment status is {order.paymentStatus}. Confirm payment is SUCCESS before shipping.
+                          </span>
+                        </div>
+                      )}
+
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                        <div className="rounded-xl border border-border bg-muted/20 px-3.5 py-2.5">
+                          <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                            Dimensions (L×B×H)
+                          </p>
+                          <p className="font-mono text-xs sm:text-sm font-black text-foreground mt-0.5">
+                            {lengthCm}×{breadthCm}×{heightCm} cm
+                          </p>
+                        </div>
+                        <div className="rounded-xl border border-border bg-muted/20 px-3.5 py-2.5">
+                          <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                            Weight
+                          </p>
+                          <p className="font-mono text-xs sm:text-sm font-black text-foreground mt-0.5">
+                            {weightKg} kg
+                          </p>
+                        </div>
+                        <div className="rounded-xl border border-border bg-muted/20 px-3.5 py-2.5">
+                          <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                            Courier Partner
+                          </p>
+                          <p className="text-xs sm:text-sm font-bold text-foreground mt-0.5 truncate">
+                            {selectedCourierObj
+                              ? selectedCourierObj.courierName ?? selectedCourierObj.courier_name
+                              : 'Auto Recommended'}
+                          </p>
+                        </div>
+                        <div className="rounded-xl border border-border bg-muted/20 px-3.5 py-2.5">
+                          <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                            Pickup Hub
+                          </p>
+                          <p className="text-xs sm:text-sm font-bold text-foreground mt-0.5 truncate">
+                            {pickupLocation.trim() || 'Default Warehouse'}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-3 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => handleCheckCourierRates(true)}
+                          disabled={checkingRates || dispatchingCourier}
+                          className="inline-flex items-center gap-2 border border-border bg-background hover:bg-muted text-foreground font-bold px-4 py-2.5 rounded-xl text-xs transition-colors disabled:opacity-50"
+                        >
+                          <FaRotate size={11} className={checkingRates ? 'animate-spin text-blue-500' : ''} />
+                          {checkingRates ? 'Checking Rates...' : 'Check Courier Rates'}
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCourierError(null)
+                            setShowDispatchModal(true)
+                          }}
+                          disabled={dispatchingCourier}
+                          className="inline-flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white dark:bg-white dark:hover:bg-zinc-200 dark:text-zinc-950 font-bold px-5 py-2.5 rounded-xl text-xs shadow-xs transition-colors disabled:opacity-50"
+                        >
+                          <SlidersHorizontal size={13} />
+                          <span>Configure &amp; Ship with Shiprocket</span>
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <p className="text-xs text-muted-foreground font-medium">
+                      Shipment cannot be dispatched in current status ({order.orderStatus.replace(/_/g, ' ')}).
+                    </p>
+                  )
+                ) : (
+                  /* HYPERLOCAL Fulfillment Bar */
+                  <div className="space-y-4">
+                    {order.deliveryPartnerInfo ? (
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-xl border border-border bg-muted/20 p-4">
+                        <div>
+                          <p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                            Assigned Delivery Partner
+                          </p>
+                          <p className="font-black text-base text-foreground mt-0.5">
+                            {order.deliveryPartnerInfo.name}
+                          </p>
+                          <p className="text-xs font-mono text-muted-foreground mt-0.5">
+                            {order.deliveryPartnerInfo.phone} • {order.deliveryPartnerInfo.vehicleNo}
+                          </p>
+                        </div>
+                        {order.orderStatus !== 'DELIVERED' && order.orderStatus !== 'CANCELLED' && (
+                          <button
+                            type="button"
+                            onClick={() => setShowHyperlocalModal(true)}
+                            className="inline-flex items-center gap-2 border border-border bg-background hover:bg-muted text-foreground font-bold px-4 py-2.5 rounded-xl text-xs transition-colors"
+                          >
+                            <FaMotorcycle size={12} />
+                            Reassign / GPS Tools
+                          </button>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="flex flex-wrap items-center gap-3">
+                        <button
+                          type="button"
+                          onClick={handleAutoDispatch}
+                          disabled={autoDispatching || assigning}
+                          className="inline-flex items-center gap-2 bg-[#FC8019] hover:bg-[#e67312] text-white font-bold px-4 py-2.5 rounded-xl text-xs transition-colors disabled:opacity-50"
+                        >
+                          <FaBolt size={12} />
+                          {autoDispatching ? 'Finding Nearest Rider...' : 'Auto-Dispatch Nearest Rider'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setShowHyperlocalModal(true)}
+                          className="inline-flex items-center gap-2 border border-border bg-background hover:bg-muted text-foreground font-bold px-4 py-2.5 rounded-xl text-xs transition-colors"
+                        >
+                          <FaMotorcycle size={12} />
+                          Assign Partner Manually
+                        </button>
+                      </div>
+                    )}
+
+                    {dispatchMessage && (
+                      <div
+                        className={`rounded-xl px-3.5 py-2.5 text-xs font-bold ${
+                          dispatchMessage.type === 'success'
+                            ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                            : 'bg-destructive/10 text-destructive'
+                        }`}
+                      >
+                        {dispatchMessage.text}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {courierError && (
+                  <div className="rounded-xl px-3.5 py-2.5 text-xs font-bold bg-destructive/10 text-destructive border border-destructive/20">
+                    {courierError}
+                  </div>
+                )}
+                {courierSuccess && (
+                  <div className="rounded-xl px-3.5 py-2.5 text-xs font-bold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20">
+                    {courierSuccess}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* 3. FINANCIAL SUMMARY & GST INVOICE */}
+          <div className="bg-white dark:bg-zinc-900 border border-border rounded-2xl overflow-hidden shadow-xs">
+            <div className="px-6 py-4 border-b border-border flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-base font-black tracking-tight flex items-center gap-2">
+                <FaFileInvoice className="text-blue-600 dark:text-zinc-300" />
+                <span>Payment Summary &amp; Tax Invoice</span>
+              </h3>
               {activeInvoice?.summary.pricesIncludeTax && (
-                <span className="text-[11px] font-bold text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/60 px-2.5 py-1 rounded-full">
+                <span className="text-[11px] font-bold text-blue-700 dark:text-blue-300 bg-blue-500/10 px-2.5 py-0.5 rounded-full">
                   Tax-Inclusive Pricing
                 </span>
               )}
             </div>
-            <div className="p-6 space-y-3.5 text-sm">
-              <div className="flex justify-between items-center">
-                <span className="text-muted-foreground font-medium">Subtotal</span>
-                <span className="font-semibold text-base">{formatINR(activeInvoice?.summary.subtotal ?? 0)}</span>
-              </div>
-              {(activeInvoice?.summary.productDiscount ?? 0) > 0 && (
-                <div className="flex justify-between items-center text-emerald-600">
-                  <span className="font-medium">Product Discounts (MRP vs Selling Price)</span>
-                  <span className="font-bold">-{formatINR(activeInvoice?.summary.productDiscount ?? 0)}</span>
+
+            <div className="p-6 grid grid-cols-1 md:grid-cols-12 gap-6 items-start">
+              {/* Ledger */}
+              <div className="md:col-span-7 space-y-2.5 text-sm">
+                <div className="flex justify-between items-center">
+                  <span className="text-muted-foreground font-medium">Subtotal</span>
+                  <span className="font-semibold">{formatINR(activeInvoice?.summary.subtotal ?? 0)}</span>
                 </div>
-              )}
-              {(activeInvoice?.summary.couponDiscount ?? 0) > 0 && (
-                <div className="flex justify-between items-center text-emerald-600 bg-emerald-50 dark:bg-emerald-950/30 -mx-4 px-4 py-2 rounded-lg">
-                  <span className="font-bold">
-                    Coupon Discount{activeInvoice?.summary.couponCode ? ` (${activeInvoice.summary.couponCode})` : ''}
+                {(activeInvoice?.summary.productDiscount ?? 0) > 0 && (
+                  <div className="flex justify-between items-center text-emerald-600">
+                    <span className="font-medium">Product Discounts</span>
+                    <span className="font-bold">-{formatINR(activeInvoice?.summary.productDiscount ?? 0)}</span>
+                  </div>
+                )}
+                {(activeInvoice?.summary.couponDiscount ?? 0) > 0 && (
+                  <div className="flex justify-between items-center text-emerald-600">
+                    <span className="font-bold">
+                      Coupon{activeInvoice?.summary.couponCode ? ` (${activeInvoice.summary.couponCode})` : ''}
+                    </span>
+                    <span className="font-bold">-{formatINR(activeInvoice?.summary.couponDiscount ?? 0)}</span>
+                  </div>
+                )}
+                <div className="flex justify-between items-center">
+                  <span className="text-muted-foreground font-medium">Delivery Charges</span>
+                  <span className="font-semibold">
+                    {(activeInvoice?.summary.deliveryCharge ?? 0) > 0
+                      ? formatINR(activeInvoice!.summary.deliveryCharge)
+                      : 'FREE (₹0)'}
                   </span>
-                  <span className="font-bold">-{formatINR(activeInvoice?.summary.couponDiscount ?? 0)}</span>
                 </div>
-              )}
-              <div className="flex justify-between items-center">
-                <span className="text-muted-foreground font-medium">Delivery Charges</span>
-                <span className="font-semibold text-base">
-                  {(activeInvoice?.summary.deliveryCharge ?? 0) > 0
-                    ? formatINR(activeInvoice!.summary.deliveryCharge)
-                    : 'FREE (₹0)'}
-                </span>
-              </div>
-              <div className="flex justify-between items-center">
-                <span className="text-muted-foreground font-medium">Taxable Amount</span>
-                <span className="font-semibold text-base">{formatINR(activeInvoice?.summary.taxableAmount ?? 0)}</span>
-              </div>
-              {activeInvoice?.summary.taxMode === 'INTRA_STATE' ? (
-                <>
+                <div className="flex justify-between items-center">
+                  <span className="text-muted-foreground font-medium">Taxable Amount</span>
+                  <span className="font-semibold">{formatINR(activeInvoice?.summary.taxableAmount ?? 0)}</span>
+                </div>
+                {activeInvoice?.summary.taxMode === 'INTRA_STATE' ? (
+                  <>
+                    <div className="flex justify-between items-center">
+                      <span className="text-muted-foreground font-medium">
+                        CGST{activeInvoice.summary.effectiveTaxPercent ? ` (${Number((activeInvoice.summary.effectiveTaxPercent / 2).toFixed(2))}%)` : ''}
+                      </span>
+                      <span className="font-semibold">{formatINR(activeInvoice.summary.cgstAmount)}</span>
+                    </div>
+                    <div className="flex justify-between items-center">
+                      <span className="text-muted-foreground font-medium">
+                        SGST{activeInvoice.summary.effectiveTaxPercent ? ` (${Number((activeInvoice.summary.effectiveTaxPercent / 2).toFixed(2))}%)` : ''}
+                      </span>
+                      <span className="font-semibold">{formatINR(activeInvoice.summary.sgstAmount)}</span>
+                    </div>
+                  </>
+                ) : activeInvoice?.summary.taxMode === 'INTER_STATE' ? (
                   <div className="flex justify-between items-center">
                     <span className="text-muted-foreground font-medium">
-                      CGST{activeInvoice.summary.effectiveTaxPercent ? ` (${Number((activeInvoice.summary.effectiveTaxPercent / 2).toFixed(2))}%)` : ''}
+                      IGST{activeInvoice.summary.effectiveTaxPercent ? ` (${activeInvoice.summary.effectiveTaxPercent}%)` : ''}
                     </span>
-                    <span className="font-semibold text-base">{formatINR(activeInvoice.summary.cgstAmount)}</span>
+                    <span className="font-semibold">{formatINR(activeInvoice.summary.igstAmount)}</span>
                   </div>
+                ) : (
                   <div className="flex justify-between items-center">
-                    <span className="text-muted-foreground font-medium">
-                      SGST{activeInvoice.summary.effectiveTaxPercent ? ` (${Number((activeInvoice.summary.effectiveTaxPercent / 2).toFixed(2))}%)` : ''}
-                    </span>
-                    <span className="font-semibold text-base">{formatINR(activeInvoice.summary.sgstAmount)}</span>
+                    <span className="text-muted-foreground font-medium">Taxes (GST)</span>
+                    <span className="font-semibold">{formatINR(activeInvoice?.summary.totalTax ?? order.gstAmount ?? 0)}</span>
                   </div>
-                </>
-              ) : activeInvoice?.summary.taxMode === 'INTER_STATE' ? (
-                <div className="flex justify-between items-center">
-                  <span className="text-muted-foreground font-medium">
-                    IGST{activeInvoice.summary.effectiveTaxPercent ? ` (${activeInvoice.summary.effectiveTaxPercent}%)` : ''}
+                )}
+
+                <hr className="border-border border-dashed my-2" />
+
+                <div className="flex justify-between items-center pt-1">
+                  <span className="font-black text-base text-foreground">Grand Total</span>
+                  <span className="font-black text-2xl text-blue-600 dark:text-white">
+                    {formatINR(order.totalAmount)}
                   </span>
-                  <span className="font-semibold text-base">{formatINR(activeInvoice.summary.igstAmount)}</span>
                 </div>
-              ) : (
-                <div className="flex justify-between items-center">
-                  <span className="text-muted-foreground font-medium">Taxes (GST)</span>
-                  <span className="font-semibold text-base">{formatINR(activeInvoice?.summary.totalTax ?? order.gstAmount ?? 0)}</span>
+
+                <div className="flex justify-between items-center text-xs pt-1 text-muted-foreground">
+                  <span>
+                    Paid: <strong className="text-foreground">{formatINR(activeInvoice?.summary.amountPaid ?? 0)}</strong>
+                  </span>
+                  <span>
+                    Balance Due:{' '}
+                    <strong className={activeInvoice?.summary.balanceDue ? 'text-orange-600' : 'text-foreground'}>
+                      {formatINR(activeInvoice?.summary.balanceDue ?? 0)}
+                    </strong>
+                  </span>
                 </div>
-              )}
-              <hr className="border-border border-dashed my-3" />
-              <div className="flex justify-between items-center">
-                <span className="font-black text-xl tracking-tight">Grand Total</span>
-                <span className="font-black text-3xl text-blue-600 dark:text-blue-400">{formatINR(order.totalAmount)}</span>
               </div>
-              <div className="flex justify-between items-center text-xs pt-2 text-muted-foreground">
-                <span>Amount Paid: <strong className="text-foreground">{formatINR(activeInvoice?.summary.amountPaid ?? 0)}</strong></span>
-                <span>Balance Due: <strong className={activeInvoice?.summary.balanceDue ? 'text-orange-600' : 'text-foreground'}>{formatINR(activeInvoice?.summary.balanceDue ?? 0)}</strong></span>
+
+              {/* Invoice Actions Panel */}
+              <div className="md:col-span-5 rounded-2xl border border-border bg-muted/25 p-4 space-y-3.5">
+                {loadingInvoiceMeta ? (
+                  <p className="text-xs text-muted-foreground py-4 text-center">Loading invoice details...</p>
+                ) : activeInvoice?.invoiceNumber ? (
+                  <>
+                    <div>
+                      <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                        Invoice Number
+                      </p>
+                      <p className="font-mono font-black text-base text-foreground mt-0.5">
+                        {activeInvoice.invoiceNumber}
+                      </p>
+                      <p className="text-[11px] text-muted-foreground mt-0.5">
+                        Issued{' '}
+                        {activeInvoice.invoiceDate
+                          ? new Date(activeInvoice.invoiceDate).toLocaleDateString('en-IN', {
+                              day: '2-digit',
+                              month: 'short',
+                              year: 'numeric',
+                            })
+                          : 'N/A'}
+                      </p>
+                    </div>
+                    <div className="grid grid-cols-1 gap-2">
+                      <button
+                        type="button"
+                        onClick={handlePreviewInvoice}
+                        className="w-full inline-flex items-center justify-center gap-1.5 border border-border bg-background hover:bg-muted px-3 py-2 rounded-xl font-bold text-xs transition-colors"
+                      >
+                        <FaEye size={12} /> View Invoice
+                      </button>
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          onClick={handleDownloadInvoicePdf}
+                          disabled={downloadingPdf}
+                          className="inline-flex items-center justify-center gap-1.5 bg-blue-600 hover:bg-blue-700 text-white dark:bg-white dark:hover:bg-zinc-200 dark:text-zinc-950 px-3 py-2 rounded-xl font-bold text-xs transition-colors disabled:opacity-50"
+                        >
+                          {downloadingPdf ? <FaSpinner size={11} className="animate-spin" /> : <FaDownload size={11} />}
+                          PDF
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handlePrintInvoice}
+                          className="inline-flex items-center justify-center gap-1.5 border border-border bg-background hover:bg-muted px-3 py-2 rounded-xl font-bold text-xs transition-colors"
+                        >
+                          <FaPrint size={11} /> Print
+                        </button>
+                      </div>
+                    </div>
+                  </>
+                ) : (
+                  <div className="space-y-3 text-center py-2">
+                    <p className="text-xs font-bold text-foreground">No Invoice Assigned</p>
+                    <p className="text-[11px] text-muted-foreground">
+                      Generate a sequential GST invoice for this order.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={handleGenerateInvoice}
+                      disabled={generatingInvoice}
+                      className="w-full inline-flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-700 text-white dark:bg-white dark:hover:bg-zinc-200 dark:text-zinc-950 px-4 py-2.5 rounded-xl font-bold text-xs transition-colors disabled:opacity-50"
+                    >
+                      {generatingInvoice ? <FaSpinner size={12} className="animate-spin" /> : <FaFileInvoice size={12} />}
+                      {generatingInvoice ? 'Generating...' : 'Generate Invoice'}
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
           </div>
 
-          {/* Section 6: Invoice */}
-          <div className="bg-white dark:bg-zinc-900 border border-border rounded-3xl p-6 shadow-sm space-y-4">
+          {/* 4. AUDIT & STATUS HISTORY */}
+          <div className="bg-white dark:bg-zinc-900 border border-border rounded-2xl p-6 shadow-xs space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-lg font-black tracking-tight flex items-center gap-2">
-                <FaFileInvoice className="text-blue-600" /> Invoice ({activeInvoice?.invoiceTitle || 'INVOICE'})
+              <h3 className="text-base font-black tracking-tight flex items-center gap-2">
+                <History size={16} className="text-blue-600 dark:text-zinc-300" />
+                <span>Audit &amp; Status History</span>
               </h3>
-              {activeInvoice?.invoiceNumber && (
-                <span className="font-mono text-xs font-bold px-3 py-1 rounded-full bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800">
-                  {activeInvoice.invoiceNumber}
-                </span>
-              )}
+              <span className="text-xs font-medium text-muted-foreground">
+                Updated{' '}
+                <strong className="text-foreground">
+                  {order.updatedAt
+                    ? new Date(order.updatedAt).toLocaleString('en-IN')
+                    : new Date(order.placedAt).toLocaleString('en-IN')}
+                </strong>
+              </span>
             </div>
 
-            {loadingInvoiceMeta ? (
-              <div className="p-6 rounded-2xl bg-slate-50 dark:bg-zinc-800/50 border border-border text-center text-sm text-muted-foreground">
-                Loading invoice details...
+            {(order.cancelledAt || order.cancellationReason || order.refundReason) && (
+              <div className="grid gap-3 sm:grid-cols-2 rounded-xl border border-amber-500/30 bg-amber-500/5 p-3.5 text-xs">
+                {order.cancelledAt && (
+                  <div>
+                    <p className="font-bold text-muted-foreground uppercase text-[10px]">Cancelled At</p>
+                    <p className="font-semibold text-foreground mt-0.5">
+                      {new Date(order.cancelledAt).toLocaleString('en-IN')}
+                    </p>
+                  </div>
+                )}
+                {order.cancellationReason && (
+                  <div>
+                    <p className="font-bold text-muted-foreground uppercase text-[10px]">Cancellation Reason</p>
+                    <p className="font-semibold text-foreground mt-0.5">{order.cancellationReason}</p>
+                  </div>
+                )}
+                {order.refundReason && (
+                  <div className="sm:col-span-2">
+                    <p className="font-bold text-muted-foreground uppercase text-[10px]">Refund Reason</p>
+                    <p className="font-semibold text-foreground mt-0.5">{order.refundReason}</p>
+                  </div>
+                )}
               </div>
-            ) : activeInvoice?.invoiceNumber ? (
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 bg-slate-50 dark:bg-zinc-800/50 rounded-2xl border border-border">
-                <div>
-                  <p className="text-xs font-bold text-muted-foreground uppercase tracking-wider mb-1">
-                    Assigned Invoice Number
-                  </p>
-                  <p className="font-mono font-black text-lg text-foreground">{activeInvoice.invoiceNumber}</p>
-                  <p className="text-xs text-muted-foreground mt-0.5">
-                    Issued Date:{' '}
-                    {activeInvoice.invoiceDate
-                      ? new Date(activeInvoice.invoiceDate).toLocaleDateString('en-IN', {
-                          day: '2-digit',
-                          month: 'short',
-                          year: 'numeric',
-                        })
-                      : 'Not Available'}
-                  </p>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
+            )}
+
+            {visibleAuditHistory.length > 0 ? (
+              <div className="space-y-2.5">
+                {visibleAuditHistory.map((entry, idx) => (
+                  <div
+                    key={`${entry.status}-${entry.changedAt}-${idx}`}
+                    className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-xl border border-border/80 bg-muted/20 px-4 py-2.5 text-xs"
+                  >
+                    <div className="space-y-0.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="px-2 py-0.5 rounded-md font-bold bg-blue-500/10 text-blue-700 dark:bg-zinc-800 dark:text-zinc-200">
+                          {entry.status.replace(/_/g, ' ')}
+                        </span>
+                        {entry.updatedBy && (
+                          <span className="text-muted-foreground font-mono text-[11px]">
+                            by {entry.updatedBy}
+                          </span>
+                        )}
+                      </div>
+                      {entry.note && <p className="text-foreground font-medium">{entry.note}</p>}
+                    </div>
+                    <span className="font-mono text-[11px] text-muted-foreground shrink-0">
+                      {entry.changedAt ? new Date(entry.changedAt).toLocaleString('en-IN') : '—'}
+                    </span>
+                  </div>
+                ))}
+                {statusHistoryList.length > 4 && (
                   <button
                     type="button"
-                    onClick={handlePreviewInvoice}
-                    className="inline-flex items-center gap-1.5 border border-border bg-background hover:bg-muted px-4 py-2.5 rounded-xl font-bold text-xs sm:text-sm transition-colors cursor-pointer"
+                    onClick={() => setShowAllAuditHistory((prev) => !prev)}
+                    className="text-xs font-bold text-blue-600 dark:text-blue-400 hover:underline pt-1"
                   >
-                    <FaEye size={13} /> View Invoice
+                    {showAllAuditHistory
+                      ? 'Show fewer entries'
+                      : `Show all ${statusHistoryList.length} audit entries`}
                   </button>
-                  <button
-                    type="button"
-                    onClick={handlePrintInvoice}
-                    className="inline-flex items-center gap-1.5 border border-border bg-background hover:bg-muted px-4 py-2.5 rounded-xl font-bold text-xs sm:text-sm transition-colors cursor-pointer"
-                  >
-                    <FaPrint size={13} /> Print Invoice
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleDownloadInvoicePdf}
-                    disabled={downloadingPdf}
-                    className="inline-flex items-center gap-1.5 bg-blue-600 text-white hover:bg-blue-700 px-5 py-2.5 rounded-xl font-bold text-xs sm:text-sm shadow-sm transition-colors disabled:opacity-50 cursor-pointer"
-                  >
-                    {downloadingPdf ? <FaSpinner size={13} className="animate-spin" /> : <FaDownload size={13} />}
-                    {downloadingPdf ? 'Generating...' : 'Download Invoice PDF'}
-                  </button>
-                </div>
+                )}
               </div>
             ) : (
-              <div className="p-5 bg-slate-50 dark:bg-zinc-800/50 rounded-2xl border border-border border-dashed flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                <div>
-                  <p className="text-sm font-bold text-foreground">No Invoice Assigned Yet</p>
-                  <p className="text-xs text-muted-foreground mt-0.5">
-                    Generate a sequential EMI Store invoice safely using this order&apos;s saved information.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={handleGenerateInvoice}
-                  disabled={generatingInvoice}
-                  className="inline-flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-700 text-white px-5 py-2.5 rounded-xl font-bold text-sm shadow-sm transition-colors disabled:opacity-50 cursor-pointer shrink-0"
-                >
-                  {generatingInvoice ? <FaSpinner size={13} className="animate-spin" /> : <FaFileInvoice size={13} />}
-                  {generatingInvoice ? 'Generating...' : 'Generate Invoice'}
-                </button>
-              </div>
+              <p className="text-xs text-muted-foreground font-medium rounded-xl border border-dashed border-border p-4 text-center">
+                No status change audit entries recorded yet.
+              </p>
             )}
           </div>
         </div>
 
-        {/* SIDEBAR (30-35%) */}
-        <div className="lg:col-span-1 space-y-6">
-
-          {/* Delivery Dispatch & Assignment Panel */}
-          {order.orderStatus !== 'DELIVERED' && order.orderStatus !== 'CANCELLED' && order.deliveryType === 'HYPERLOCAL' && (
-            <div className="bg-emerald-50 dark:bg-emerald-950/20 p-6 rounded-3xl border border-emerald-200 dark:border-emerald-900/50 shadow-sm space-y-4">
-              <h4 className="text-base font-black text-emerald-800 dark:text-emerald-400 flex items-center gap-2">
-                <FaMotorcycle /> {order.deliveryPartnerInfo ? 'Reassign Delivery Partner' : 'Assign Delivery Partner'}
-              </h4>
-              <p className="text-xs text-muted-foreground font-medium leading-relaxed">
-                Assigning a partner routes the road polyline, seeds Redis, and broadcasts live assignment to customer over WebSocket. Auto-dispatch finds the nearest rider via live GPS heartbeat.
-              </p>
-
-              <button
-                type="button"
-                onClick={handleAutoDispatch}
-                disabled={autoDispatching || assigning}
-                className="w-full flex items-center justify-center gap-2 bg-[#FC8019] hover:bg-[#e67312] text-white font-bold py-3 rounded-xl transition-colors disabled:opacity-50 shadow-sm text-sm"
-              >
-                <FaBolt size={13} />
-                {autoDispatching ? 'Finding Nearest Rider...' : 'Auto-Dispatch Nearest Rider'}
-              </button>
-
-              <div className="relative flex items-center py-1">
-                <div className="flex-grow border-t border-emerald-200 dark:border-emerald-800/60" />
-                <span className="mx-3 text-[10px] font-black uppercase tracking-wider text-muted-foreground">
-                  Or Assign Partner Manually
-                </span>
-                <div className="flex-grow border-t border-emerald-200 dark:border-emerald-800/60" />
-              </div>
-
-              {(() => {
-                const selectableList = activePartners.length > 0
-                  ? activePartners.map((p) => ({
-                      id: p.id,
-                      name: p.name,
-                      vehicleNo: p.vehicleNo,
-                      available: p.isActive,
-                      login: p.loginUsername || p.email,
-                    }))
-                  : deliveryAgents.map((a) => ({
-                      id: a.id,
-                      name: a.name,
-                      vehicleNo: a.vehicleNo,
-                      available: a.isAvailable,
-                      login: a.phone ? `${a.phone}@rider.emistore.in` : undefined,
-                    }))
-                const selectedItem = selectableList.find((item) => item.id === selectedAgentId)
-
-                return (
-                  <div className="space-y-3">
-                    <Select value={selectedAgentId} onValueChange={(val) => setSelectedAgentId(val || '')}>
-                      <SelectTrigger className="w-full !bg-white dark:!bg-zinc-900 border-emerald-200 dark:border-emerald-800 rounded-xl px-4 h-12 text-sm font-bold shadow-sm focus:ring-emerald-500">
-                        {selectedItem ? (
-                          <span>{selectedItem.name} ({selectedItem.vehicleNo})</span>
-                        ) : (
-                          <span className="text-muted-foreground">Select Delivery Partner...</span>
-                        )}
-                      </SelectTrigger>
-                      <SelectContent>
-                        {selectableList.map((item) => (
-                          <SelectItem key={item.id} value={item.id} className="font-medium">
-                            {item.name} ({item.vehicleNo}){item.available ? '' : ' — Inactive'}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-
-                    <button
-                      type="button"
-                      onClick={handleAssignAgent}
-                      disabled={!selectedAgentId || assigning || autoDispatching}
-                      className="w-full bg-emerald-600 text-white font-bold py-3 rounded-xl hover:bg-emerald-700 transition-colors disabled:opacity-50 shadow-sm text-sm"
-                    >
-                      {assigning ? 'Assigning...' : 'Assign Delivery Partner'}
-                    </button>
-                  </div>
-                )
-              })()}
-
-              {order.deliveryPartnerInfo && (
-                <div className="pt-2 border-t border-emerald-200 dark:border-emerald-800/60 space-y-2">
-                  <button
-                    type="button"
-                    onClick={toggleContinuousSimulation}
-                    className={`w-full flex items-center justify-center gap-2 font-bold py-2.5 rounded-xl transition-colors text-xs border shadow-2xs ${
-                      isSimulatingLive
-                        ? 'bg-rose-500/15 text-rose-700 dark:text-rose-400 border-rose-300 dark:border-rose-800 animate-pulse'
-                        : 'bg-emerald-600/10 hover:bg-emerald-600/20 text-emerald-800 dark:text-emerald-300 border-emerald-300/60 dark:border-emerald-800/60'
-                    }`}
-                  >
-                    <FaLocationCrosshairs size={13} />
-                    {isSimulatingLive ? 'Stop Continuous Movement' : 'Start Continuous Live Movement (Loop)'}
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={handleSimulateGps}
-                    disabled={simulatingGps || isSimulatingLive}
-                    className="w-full flex items-center justify-center gap-2 bg-background hover:bg-muted text-muted-foreground font-bold py-2 rounded-xl transition-colors disabled:opacity-50 text-[11px] border border-border"
-                  >
-                    <FaBolt size={11} />
-                    {simulatingGps ? 'Broadcasting Ping...' : 'Send Single GPS Ping'}
-                  </button>
-
-                  <p className="text-[10px] text-muted-foreground text-center font-medium">
-                    {isSimulatingLive
-                      ? 'Broadcasting live coordinates every 2.5s continuously...'
-                      : 'Test live marker gliding on customer map without needing a rider app'}
-                  </p>
-                </div>
-              )}
-
-              {dispatchMessage && (
-                <div
-                  className={`rounded-xl px-3.5 py-2.5 text-xs font-bold ${
-                    dispatchMessage.type === 'success'
-                      ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                      : 'bg-destructive/10 text-destructive'
-                  }`}
-                >
-                  {dispatchMessage.text}
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* Shiprocket Courier Dispatch & Tracking Panel (STANDARD Delivery) */}
-          {order.deliveryType === 'STANDARD' && order.orderStatus !== 'PAYMENT_FAILED' && (
-            <div className="bg-gradient-to-br from-blue-50/80 to-white dark:from-zinc-900 dark:to-zinc-900 p-5 sm:p-6 rounded-3xl border border-blue-200/80 dark:border-border shadow-sm space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h4 className="text-sm font-black tracking-tight text-foreground flex items-center gap-2 whitespace-nowrap">
-                  <span className="grid size-7 place-items-center rounded-xl bg-blue-500/10 text-blue-600 dark:bg-zinc-800 dark:text-zinc-100 shrink-0">
-                    <FaTruckFast size={13} />
-                  </span>
-                  <span>Shiprocket Courier</span>
-                </h4>
-                {order.trackingId ? (
-                  <span className="whitespace-nowrap shrink-0 text-[10px] font-black uppercase tracking-wider px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
-                    Dispatched
-                  </span>
-                ) : (
-                  <span className="whitespace-nowrap shrink-0 text-[10px] font-black uppercase tracking-wider px-2.5 py-1 rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-400">
-                    Ready to Dispatch
-                  </span>
-                )}
-              </div>
-
-              {/* State A: Order NOT yet dispatched with courier (No trackingId) */}
-              {!order.trackingId ? (
-                (order.orderStatus === 'PLACED' ||
-                  order.orderStatus === 'CONFIRMED' ||
-                  order.orderStatus === 'PACKED') ? (
-                  <div className="space-y-3.5">
-                    {order.paymentMethod !== 'COD' && order.paymentStatus !== 'SUCCESS' && (
-                      <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] font-bold text-amber-800 dark:text-amber-300">
-                        Payment status is {order.paymentStatus}. Confirm payment is SUCCESS before shipping.
-                      </div>
-                    )}
-                    <p className="text-xs text-muted-foreground font-medium leading-relaxed">
-                      Dispatch package with Shiprocket. Check real-time serviceability and rates for pincode{' '}
-                      <span className="font-mono font-bold text-foreground">{order.address?.pincode || 'N/A'}</span>.
-                    </p>
-
-                    {/* Dimensions & Weight Inputs (2x2 grid for sidebar readability) */}
-                    <div className="bg-white dark:bg-zinc-950/60 rounded-2xl p-4 border border-blue-100 dark:border-zinc-800 space-y-3">
-                      <p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
-                        <FaRulerCombined size={11} className="text-blue-500 dark:text-zinc-400 shrink-0" />
-                        <span>Package Dimensions &amp; Weight</span>
-                      </p>
-                      <div className="grid grid-cols-2 gap-3">
-                        {[
-                          { label: 'Length', unit: 'cm', value: lengthCm, setter: setLengthCm, min: '1', step: '1' },
-                          { label: 'Breadth', unit: 'cm', value: breadthCm, setter: setBreadthCm, min: '1', step: '1' },
-                          { label: 'Height', unit: 'cm', value: heightCm, setter: setHeightCm, min: '1', step: '1' },
-                          { label: 'Weight', unit: 'kg', value: weightKg, setter: setWeightKg, min: '0.1', step: '0.1' },
-                        ].map((field) => (
-                          <div key={field.label}>
-                            <label className="block text-[11px] font-bold text-muted-foreground whitespace-nowrap">
-                              {field.label}
-                            </label>
-                            <div className="relative mt-1">
-                              <input
-                                type="number"
-                                inputMode="decimal"
-                                min={field.min}
-                                step={field.step}
-                                value={field.value}
-                                onChange={(e) => field.setter(e.target.value)}
-                                className="w-full pl-3 pr-9 py-2 rounded-xl border border-border bg-background text-sm font-mono font-bold text-foreground focus:outline-none focus:ring-2 focus:ring-blue-500/40 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                              />
-                              <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[11px] font-semibold text-muted-foreground">
-                                {field.unit}
-                              </span>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-
-                    {/* Check Rates Button */}
-                    <button
-                      type="button"
-                      onClick={handleCheckCourierRates}
-                      disabled={checkingRates || dispatchingCourier}
-                      className="w-full flex items-center justify-center gap-2 bg-white hover:bg-blue-50/70 text-foreground border border-blue-200 dark:bg-zinc-800 dark:hover:bg-zinc-700/80 dark:border-zinc-700 font-bold py-2.5 rounded-xl transition-colors text-xs shadow-2xs disabled:opacity-50"
-                    >
-                      <FaRotate size={11} className={checkingRates ? 'animate-spin text-blue-500' : ''} />
-                      {checkingRates ? 'Checking Courier Rates...' : 'Check Courier Rates'}
-                    </button>
-
-                    {/* Available Rates Picker */}
-                    {ratesChecked && courierRates.length > 0 && (
-                      <div className="bg-white dark:bg-zinc-950/60 rounded-2xl p-4 border border-blue-100 dark:border-zinc-800 space-y-2.5 max-h-60 overflow-y-auto">
-                        <p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
-                          Select Preferred Courier Partner
-                        </p>
-                        <div className="space-y-2">
-                          {courierRates.map((c: any) => {
-                            const cId = c.courierCompanyId ?? c.courier_company_id ?? c.id
-                            const isSelected = String(selectedCourierId) === String(cId)
-                            const rateAmount = c.rate ?? c.freight_charge ?? 0
-                            const days = c.estimatedDeliveryDays ?? c.etd ?? '2-4 days'
-                            const name = c.courierName ?? c.courier_name ?? 'Courier Partner'
-
-                            return (
-                              <label
-                                key={cId}
-                                onClick={() => setSelectedCourierId(cId)}
-                                className={`flex items-center justify-between p-2.5 rounded-xl border text-xs cursor-pointer transition-all ${
-                                  isSelected
-                                    ? 'bg-blue-500/10 border-blue-500/60 ring-1 ring-blue-500 dark:bg-zinc-800 dark:border-zinc-400 dark:ring-zinc-400'
-                                    : 'bg-background hover:bg-muted border-border'
-                                }`}
-                              >
-                                <div className="flex items-center gap-2 min-w-0">
-                                  <input
-                                    type="radio"
-                                    name="courierSelection"
-                                    checked={isSelected}
-                                    onChange={() => setSelectedCourierId(cId)}
-                                    className="accent-blue-600 dark:accent-white size-3.5 shrink-0"
-                                  />
-                                  <div className="min-w-0">
-                                    <p className="font-bold text-foreground truncate">{name}</p>
-                                    <p className="text-[10px] text-muted-foreground font-mono">ETD: {days}</p>
-                                  </div>
-                                </div>
-                                <span className="font-black text-foreground shrink-0 ml-2">
-                                  {formatINR(Number(rateAmount))}
-                                </span>
-                              </label>
-                            )
-                          })}
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Primary Ship with Shiprocket Button */}
-                    <button
-                      type="button"
-                      onClick={handleDispatchCourier}
-                      disabled={dispatchingCourier || checkingRates}
-                      className="w-full flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-700 text-white dark:bg-white dark:hover:bg-zinc-200 dark:text-zinc-950 font-bold py-3 rounded-xl transition-colors shadow-sm text-sm disabled:opacity-50"
-                    >
-                      <FaTruckFast size={14} />
-                      {dispatchingCourier ? 'Dispatching with Shiprocket...' : 'Ship with Shiprocket'}
-                    </button>
-                  </div>
-                ) : (
-                  <p className="text-xs text-muted-foreground">
-                    Shipment can be dispatched when status is Confirmed or Packed.
-                  </p>
-                )
-              ) : (
-                /* State B: Order DISPATCHED (trackingId / AWB exists) */
-                <div className="space-y-4">
-                  {/* Courier Partner & AWB Card */}
-                  <div className="bg-white dark:bg-zinc-950/60 rounded-2xl p-4 border border-blue-100 dark:border-zinc-800 space-y-3">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
-                        Courier Partner
-                      </span>
-                      <span className="text-xs font-bold text-foreground text-right">
-                        {order.courierPartner || 'Shiprocket Standard'}
-                      </span>
-                    </div>
-
-                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-border/50">
-                      <div className="min-w-0">
-                        <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">AWB Code</p>
-                        <p className="font-mono font-bold text-sm text-foreground select-all truncate">{order.trackingId}</p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => handleCopyAwb(order.trackingId!)}
-                        className="p-1.5 rounded-lg border border-border bg-background hover:bg-muted text-muted-foreground text-xs font-bold flex items-center gap-1 transition-colors shrink-0"
-                        title="Copy AWB code"
-                      >
-                        <FaCopy size={12} />
-                        {copiedAwb && <span className="text-[10px] text-emerald-600 dark:text-emerald-400">Copied</span>}
-                      </button>
-                    </div>
-
-                    {(order.shiprocketStatus || adminCourierTracking?.shiprocketStatus) && (
-                      <div className="flex items-center justify-between gap-2 pt-2 border-t border-border/50">
-                        <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
-                          Shiprocket Status
-                        </span>
-                        <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-full bg-blue-500/10 text-blue-600 dark:bg-zinc-800 dark:text-zinc-200">
-                          {order.shiprocketStatus || adminCourierTracking?.shiprocketStatus}
-                        </span>
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Action Buttons: Label & External Tracking */}
-                  <div className="space-y-2">
-                    <button
-                      type="button"
-                      onClick={handleDownloadShippingLabel}
-                      disabled={generatingLabel}
-                      className="w-full flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-700 text-white dark:bg-white dark:hover:bg-zinc-200 dark:text-zinc-950 font-bold py-2.5 rounded-xl transition-colors shadow-xs text-xs disabled:opacity-50"
-                    >
-                      <FaDownload size={11} />
-                      {generatingLabel
-                        ? 'Fetching Label...'
-                        : order.shippingLabelUrl
-                          ? 'Download Shipping Label'
-                          : 'Generate & Download Label'}
-                    </button>
-
-                    {order.courierTrackingUrl && (
-                      <a
-                        href={order.courierTrackingUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="w-full flex items-center justify-center gap-2 bg-background hover:bg-muted text-foreground border border-border font-bold py-2.5 rounded-xl transition-colors text-xs"
-                      >
-                        <span>Track on Courier Portal</span>
-                        <FaArrowUpRightFromSquare size={11} />
-                      </a>
-                    )}
-                  </div>
-
-                  {/* Refresh Courier Tracking & Live Scans */}
-                  <div className="pt-2 border-t border-blue-200/70 dark:border-zinc-800 space-y-3">
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-black uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
-                        <FaTruckFast size={12} className="text-blue-500 dark:text-zinc-300" /> Live Scans
-                      </span>
-                      <button
-                        type="button"
-                        onClick={handleRefreshCourierTracking}
-                        disabled={refreshingCourierTracking}
-                        className="inline-flex items-center gap-1 text-xs font-bold text-blue-600 dark:text-zinc-200 hover:underline disabled:opacity-50"
-                      >
-                        <FaRotate size={11} className={refreshingCourierTracking ? 'animate-spin' : ''} />
-                        {refreshingCourierTracking ? 'Syncing...' : 'Refresh Scans'}
-                      </button>
-                    </div>
-
-                    {adminCourierTracking?.scans && adminCourierTracking.scans.length > 0 ? (
-                      <div className="bg-white dark:bg-zinc-950/60 rounded-2xl p-3 border border-blue-100 dark:border-zinc-800 space-y-2.5 max-h-48 overflow-y-auto">
-                        {adminCourierTracking.scans.map((scan, idx) => (
-                          <div key={idx} className="text-xs border-b border-border/40 pb-2 last:border-0 last:pb-0">
-                            <div className="flex items-center justify-between gap-1">
-                              <span className="font-bold text-foreground line-clamp-1">
-                                {scan.activity || scan.status || 'Scan update'}
-                              </span>
-                              {scan.date && (
-                                <span className="text-[10px] text-muted-foreground font-mono shrink-0">
-                                  {new Date(scan.date).toLocaleDateString([], { month: 'short', day: 'numeric' })}
-                                </span>
-                              )}
-                            </div>
-                            {scan.location && (
-                              <p className="text-[11px] text-muted-foreground flex items-center gap-1 mt-0.5">
-                                <FaMapPin size={9} className="text-blue-500 dark:text-zinc-400" /> {scan.location}
-                              </p>
-                            )}
-                          </div>
-                        ))}
-                      </div>
-                    ) : (
-                      <p className="text-[11px] text-muted-foreground text-center font-medium bg-white/70 dark:bg-zinc-950/40 py-2.5 px-3 rounded-xl border border-border/50">
-                        Click &quot;Refresh Scans&quot; to sync live tracking activities from Shiprocket.
-                      </p>
-                    )}
-                  </div>
-                </div>
-              )}
-
-              {/* Feedback Notifications */}
-              {courierError && (
-                <div className="rounded-xl px-3.5 py-2.5 text-xs font-bold bg-destructive/10 text-destructive border border-destructive/20">
-                  {courierError}
-                </div>
-              )}
-              {courierSuccess && (
-                <div className="rounded-xl px-3.5 py-2.5 text-xs font-bold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20">
-                  {courierSuccess}
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* Section 1: Customer Information */}
-          <div id="customer-info-section" className="bg-white dark:bg-zinc-900 border border-border p-6 rounded-3xl shadow-sm">
-            <h4 className="font-black text-base tracking-tight flex items-center gap-2 mb-5">
-              <FaUser className="text-blue-600" /> Customer Information
+        {/* CLEAN RIGHT SIDEBAR (4 cols — 3 Crisp Cards, No Bloat!) */}
+        <div className="lg:col-span-4 space-y-5 lg:sticky lg:top-6">
+          {/* 1. CUSTOMER CARD */}
+          <div
+            id="customer-info-section"
+            className="bg-white dark:bg-zinc-900 border border-border rounded-2xl p-5 shadow-xs scroll-mt-6"
+          >
+            <h4 className="font-black text-sm tracking-tight flex items-center gap-2 mb-3.5 text-foreground">
+              <FaUser size={13} className="text-blue-600 dark:text-zinc-300" />
+              <span>Customer</span>
             </h4>
-            <div className="space-y-3.5 text-sm">
-              <div className="bg-slate-50 dark:bg-zinc-800/80 p-3.5 rounded-2xl">
-                <p className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider mb-1">Customer Full Name</p>
-                <p className="font-black text-base text-foreground break-words">
-                  {activeInvoice?.customer.fullName || 'Not Available'}
-                </p>
-              </div>
 
-              <div className="bg-slate-50 dark:bg-zinc-800/80 p-3.5 rounded-2xl flex items-center justify-between gap-2">
+            <div className="divide-y divide-border/60 text-sm">
+              <div className="pb-3 flex items-center gap-3">
+                <div className="grid size-9 place-items-center rounded-full bg-blue-500/10 text-blue-600 dark:bg-zinc-800 dark:text-zinc-200 font-black text-sm shrink-0">
+                  {(displayName !== 'Not Available' ? displayName[0] : 'C').toUpperCase()}
+                </div>
                 <div className="min-w-0">
-                  <p className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider mb-1">Mobile Number</p>
-                  {activeInvoice?.customer.mobile ? (
-                    <a
-                      href={`tel:${activeInvoice.customer.mobile}`}
-                      className="inline-flex items-center gap-1.5 font-mono font-bold text-blue-600 dark:text-blue-400 hover:underline break-all"
+                  <p className="font-bold text-foreground truncate">{displayName}</p>
+                  {order.userId && (
+                    <button
+                      type="button"
+                      onClick={() => handleCopyValue('userId', order.userId!)}
+                      className="inline-flex items-center gap-1 font-mono text-[11px] text-muted-foreground hover:text-foreground transition-colors"
+                      title="Copy User ID"
                     >
-                      <FaPhone size={11} />
-                      <span>{activeInvoice.customer.mobile}</span>
-                    </a>
-                  ) : (
-                    <p className="font-semibold text-muted-foreground">Not Available</p>
+                      <span>UID: {order.userId.slice(0, 12)}...</span>
+                      {copiedContactField === 'userId' ? (
+                        <FaCircleCheck size={10} className="text-emerald-600" />
+                      ) : (
+                        <FaCopy size={9} />
+                      )}
+                    </button>
                   )}
                 </div>
-                {activeInvoice?.customer.mobile && (
+              </div>
+
+              <div className="py-3 flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-[11px] font-semibold text-muted-foreground">Phone</p>
+                  {displayPhone ? (
+                    <a
+                      href={`tel:${displayPhone}`}
+                      className="inline-flex items-center gap-1.5 font-mono text-xs font-bold text-blue-600 dark:text-blue-400 hover:underline mt-0.5"
+                    >
+                      <FaPhone size={10} />
+                      <span>{displayPhone}</span>
+                    </a>
+                  ) : (
+                    <p className="text-xs font-medium text-muted-foreground mt-0.5">Not Available</p>
+                  )}
+                </div>
+                {displayPhone && (
                   <button
                     type="button"
-                    onClick={() => handleCopyValue('mobile', activeInvoice.customer.mobile)}
-                    className="shrink-0 p-2 rounded-lg hover:bg-background text-muted-foreground hover:text-foreground transition-colors"
-                    title="Copy mobile number"
+                    onClick={() => handleCopyValue('mobile', displayPhone)}
+                    className="p-1.5 rounded-lg hover:bg-muted text-muted-foreground hover:text-foreground transition-colors shrink-0"
+                    title="Copy phone"
                   >
-                    {copiedContactField === 'mobile' ? <FaCircleCheck size={13} className="text-emerald-600" /> : <FaCopy size={12} />}
+                    {copiedContactField === 'mobile' ? (
+                      <FaCircleCheck size={12} className="text-emerald-600" />
+                    ) : (
+                      <FaCopy size={11} />
+                    )}
                   </button>
                 )}
               </div>
 
-              <div className="bg-slate-50 dark:bg-zinc-800/80 p-3.5 rounded-2xl flex items-center justify-between gap-2">
+              <div className="pt-3 flex items-center justify-between gap-2">
                 <div className="min-w-0">
-                  <p className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider mb-1">Email Address</p>
-                  {activeInvoice?.customer.email ? (
+                  <p className="text-[11px] font-semibold text-muted-foreground">Email</p>
+                  {displayEmail ? (
                     <a
-                      href={`mailto:${activeInvoice.customer.email}`}
-                      className="inline-flex items-center gap-1.5 font-semibold text-blue-600 dark:text-blue-400 hover:underline break-all"
+                      href={`mailto:${displayEmail}`}
+                      className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline break-all mt-0.5"
                     >
-                      <FaEnvelope size={11} className="shrink-0" />
-                      <span>{activeInvoice.customer.email}</span>
+                      <FaEnvelope size={10} className="shrink-0" />
+                      <span>{displayEmail}</span>
                     </a>
                   ) : (
-                    <p className="font-semibold text-muted-foreground">Not Available</p>
+                    <p className="text-xs font-medium text-muted-foreground mt-0.5">Not Available</p>
                   )}
                 </div>
-                {activeInvoice?.customer.email && (
+                {displayEmail && (
                   <button
                     type="button"
-                    onClick={() => handleCopyValue('email', activeInvoice.customer.email)}
-                    className="shrink-0 p-2 rounded-lg hover:bg-background text-muted-foreground hover:text-foreground transition-colors"
-                    title="Copy email address"
+                    onClick={() => handleCopyValue('email', displayEmail)}
+                    className="p-1.5 rounded-lg hover:bg-muted text-muted-foreground hover:text-foreground transition-colors shrink-0"
+                    title="Copy email"
                   >
-                    {copiedContactField === 'email' ? <FaCircleCheck size={13} className="text-emerald-600" /> : <FaCopy size={12} />}
+                    {copiedContactField === 'email' ? (
+                      <FaCircleCheck size={12} className="text-emerald-600" />
+                    ) : (
+                      <FaCopy size={11} />
+                    )}
                   </button>
                 )}
-              </div>
-
-              <div className="grid grid-cols-2 gap-2.5 pt-1 text-xs">
-                <div className="bg-slate-50 dark:bg-zinc-800/80 p-3 rounded-xl">
-                  <p className="text-[10px] font-bold text-muted-foreground uppercase">Order ID</p>
-                  <p className="font-mono font-bold text-foreground mt-0.5 break-all">{order.orderNumber}</p>
-                </div>
-                <div className="bg-slate-50 dark:bg-zinc-800/80 p-3 rounded-xl">
-                  <p className="text-[10px] font-bold text-muted-foreground uppercase">Order Status</p>
-                  <p className="font-bold text-foreground mt-0.5">{order.orderStatus.replace(/_/g, ' ')}</p>
-                </div>
               </div>
             </div>
           </div>
 
-          {/* Section 4: Payment Info */}
-          <div className="bg-white dark:bg-zinc-900 border border-border p-6 rounded-3xl shadow-sm">
-            <h4 className="font-black text-base tracking-tight flex items-center gap-2 mb-5"><FaWallet className="text-blue-600" /> Payment Information</h4>
-            <div className="space-y-4">
-              <div>
-                <p className="text-xs font-bold text-muted-foreground uppercase tracking-wider mb-1.5">Method</p>
-                <p className="font-bold text-sm bg-slate-50 dark:bg-zinc-800 px-3 py-2 rounded-lg">
-                  {order.paymentMethod === 'COD' ? 'Cash on Delivery' : 'Online Payment (Pine Labs)'}
-                </p>
-              </div>
-              <div>
-                <p className="text-xs font-bold text-muted-foreground uppercase tracking-wider mb-1.5">Payment Status</p>
-                {(() => {
-                  const pBadge = getAdminPaymentStatusBadge(order.paymentStatus)
-                  return (
-                    <span className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-black tracking-wide ${pBadge.className}`}>
-                      {order.paymentStatus === 'SUCCESS' || order.paymentStatus === 'REFUNDED' ? (
-                        <FaCircleCheck />
-                      ) : order.paymentStatus === 'FAILED' || order.paymentStatus === 'REFUND_FAILED' ? (
-                        <FaTriangleExclamation />
-                      ) : (
-                        <FaClock />
-                      )}
-                      {pBadge.label}
+          {/* 2. DELIVERY ADDRESS CARD */}
+          <div className="bg-white dark:bg-zinc-900 border border-border rounded-2xl p-5 shadow-xs space-y-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <h4 className="font-black text-sm tracking-tight flex items-center gap-2 text-foreground">
+                <FaMapPin size={13} className="text-rose-500" />
+                <span>Shipping Address</span>
+              </h4>
+              <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-md bg-muted text-foreground border border-border">
+                {activeInvoice?.shippingAddress.label || order.address?.label || 'Address'}
+              </span>
+            </div>
+
+            <div className="space-y-2 text-xs">
+              {(order.address?.recipientName || order.address?.phone || displayName !== 'Not Available') && (
+                <p className="font-bold text-sm text-foreground">
+                  {order.address?.recipientName || displayName}
+                  {(order.address?.phone || displayPhone) && (
+                    <span className="font-mono font-semibold text-muted-foreground ml-2 text-xs">
+                      {order.address?.phone || displayPhone}
                     </span>
-                  )
-                })()}
-              </div>
-              <div>
-                <p className="text-xs font-bold text-muted-foreground uppercase tracking-wider mb-1.5">
-                  PG Transaction ID
+                  )}
                 </p>
-                {(() => {
-                  const pgTxn = getPgTransactionId(order)
-                  return (
-                    <div className="flex items-center justify-between gap-2 bg-slate-50 dark:bg-zinc-800 p-2.5 rounded-lg">
-                      <p className="font-mono text-xs break-all font-semibold text-foreground">
-                        {pgTxn || 'Not Available'}
-                      </p>
-                      {pgTxn && (
-                        <button
-                          type="button"
-                          onClick={() => handleCopyValue('pgTransactionId', pgTxn)}
-                          className="shrink-0 p-1.5 rounded-md hover:bg-background text-muted-foreground hover:text-foreground transition-colors"
-                          title="Copy PG Transaction ID"
-                        >
-                          {copiedContactField === 'pgTransactionId' ? (
-                            <FaCircleCheck size={12} className="text-emerald-600" />
-                          ) : (
-                            <FaCopy size={11} />
-                          )}
-                        </button>
-                      )}
-                    </div>
-                  )
-                })()}
+              )}
+
+              <p className="text-muted-foreground leading-relaxed font-medium break-words">
+                {activeInvoice
+                  ? formatCompleteAddress(activeInvoice.shippingAddress) || 'Not Available'
+                  : order.address?.addressLine || 'Not Available'}
+              </p>
+
+              {(order.address?.landmark || activeInvoice?.shippingAddress.landmark) && (
+                <p className="text-[11px] font-semibold text-foreground">
+                  Landmark:{' '}
+                  <span className="text-muted-foreground font-medium">
+                    {order.address?.landmark || activeInvoice?.shippingAddress.landmark}
+                  </span>
+                </p>
+              )}
+
+              <div className="grid grid-cols-2 gap-2 pt-2 border-t border-border/60 text-[11px]">
+                <div>
+                  <span className="text-muted-foreground block">City / State</span>
+                  <span className="font-bold text-foreground">
+                    {[
+                      activeInvoice?.shippingAddress.city || order.address?.city,
+                      activeInvoice?.shippingAddress.state || order.address?.state,
+                    ]
+                      .filter(Boolean)
+                      .join(', ') || 'Not Available'}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-muted-foreground block">PIN Code</span>
+                  <span className="font-mono font-bold text-foreground">
+                    {activeInvoice?.shippingAddress.pincode || order.address?.pincode || 'Not Available'}
+                  </span>
+                </div>
               </div>
 
-              {(order.refundId || ['REFUND_PENDING', 'REFUNDED', 'REFUND_FAILED'].includes(order.paymentStatus)) && (
-                <div className="space-y-3 pt-2 border-t border-border/60">
-                  <div>
-                    <p className="text-xs font-bold text-muted-foreground uppercase tracking-wider mb-1.5">
-                      Refund ID
+              {activeInvoice &&
+                !isSameBillingAsShipping(activeInvoice.shippingAddress, activeInvoice.billingAddress) && (
+                  <div className="pt-2.5 border-t border-border/60">
+                    <p className="text-[10px] font-bold text-blue-600 uppercase tracking-wider">
+                      Billing Address
                     </p>
-                    <div className="flex items-center justify-between gap-2 bg-slate-50 dark:bg-zinc-800 p-2.5 rounded-lg">
-                      <p className="font-mono text-xs break-all font-semibold text-foreground">
-                        {order.refundId || 'Not Assigned Yet'}
-                      </p>
-                      {order.refundId && (
-                        <button
-                          type="button"
-                          onClick={() => handleCopyValue('refundId', order.refundId!)}
-                          className="shrink-0 p-1.5 rounded-md hover:bg-background text-muted-foreground hover:text-foreground transition-colors"
-                          title="Copy Refund ID"
-                        >
-                          {copiedContactField === 'refundId' ? (
-                            <FaCircleCheck size={12} className="text-emerald-600" />
-                          ) : (
-                            <FaCopy size={11} />
-                          )}
-                        </button>
-                      )}
-                    </div>
+                    <p className="text-xs font-medium text-muted-foreground mt-0.5 break-words">
+                      {formatCompleteAddress(activeInvoice.billingAddress)}
+                    </p>
                   </div>
+                )}
+            </div>
+          </div>
 
-                  {order.refundAmount != null && (
-                    <div className="flex items-center justify-between text-xs bg-slate-50 dark:bg-zinc-800 px-3 py-2 rounded-lg">
-                      <span className="font-bold text-muted-foreground uppercase">Refund Amount</span>
-                      <span className="font-black text-foreground">{formatINR(order.refundAmount)}</span>
-                    </div>
+          {/* 3. PAYMENT & REFUND CARD */}
+          <div className="bg-white dark:bg-zinc-900 border border-border rounded-2xl p-5 shadow-xs space-y-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <h4 className="font-black text-sm tracking-tight flex items-center gap-2 text-foreground">
+                <FaWallet size={13} className="text-blue-600 dark:text-zinc-300" />
+                <span>Payment &amp; Refunds</span>
+              </h4>
+              <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold ${paymentStatusBadge.className}`}>
+                {paymentStatusBadge.label}
+              </span>
+            </div>
+
+            <div className="divide-y divide-border/60 text-xs">
+              <div className="py-2.5 flex items-center justify-between gap-2">
+                <span className="text-muted-foreground font-medium">Method</span>
+                <div className="flex items-center gap-1.5 font-bold text-foreground">
+                  <span>{order.paymentMethod === 'COD' ? 'Cash on Delivery' : 'Pine Labs Online'}</span>
+                  {order.paymentMode && (
+                    <span className="text-[10px] font-black uppercase px-1.5 py-0.5 rounded bg-muted text-muted-foreground">
+                      {order.paymentMode}
+                    </span>
                   )}
+                </div>
+              </div>
 
-                  {order.refundedAt && (
-                    <div className="flex items-center justify-between text-xs bg-slate-50 dark:bg-zinc-800 px-3 py-2 rounded-lg">
-                      <span className="font-bold text-muted-foreground uppercase">Refunded At</span>
-                      <span className="font-semibold text-foreground">
-                        {new Date(order.refundedAt).toLocaleString('en-IN')}
-                      </span>
-                    </div>
-                  )}
-
-                  {order.paymentStatus === 'REFUND_PENDING' && (
+              <div className="py-2.5 flex items-center justify-between gap-2">
+                <span className="text-muted-foreground font-medium shrink-0">PG Txn ID</span>
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span className="font-mono font-semibold text-foreground truncate" title={pgTxn || undefined}>
+                    {pgTxn || 'N/A'}
+                  </span>
+                  {pgTxn && (
                     <button
                       type="button"
-                      onClick={handleSyncRefund}
-                      disabled={refundActionLoading !== null}
-                      className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white dark:bg-white dark:hover:bg-zinc-200 dark:text-zinc-950 font-bold py-2.5 text-xs transition-colors disabled:opacity-50"
+                      onClick={() => handleCopyValue('pgTransactionId', pgTxn)}
+                      className="text-muted-foreground hover:text-foreground shrink-0"
+                      title="Copy PG Transaction ID"
                     >
-                      <FaRotate size={11} className={refundActionLoading === 'sync' ? 'animate-spin' : ''} />
-                      {refundActionLoading === 'sync' ? 'Syncing Refund Status...' : 'Sync Refund Status'}
+                      {copiedContactField === 'pgTransactionId' ? (
+                        <FaCircleCheck size={11} className="text-emerald-600" />
+                      ) : (
+                        <FaCopy size={10} />
+                      )}
                     </button>
                   )}
+                </div>
+              </div>
 
-                  {order.paymentStatus === 'REFUND_FAILED' && (
+              {order.txnId && (
+                <div className="py-2.5 flex items-center justify-between gap-2">
+                  <span className="text-muted-foreground font-medium shrink-0">Merchant Txn ID</span>
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="font-mono font-semibold text-foreground truncate" title={order.txnId}>
+                      {order.txnId}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleCopyValue('txnId', order.txnId!)}
+                      className="text-muted-foreground hover:text-foreground shrink-0"
+                      title="Copy Merchant Txn ID"
+                    >
+                      {copiedContactField === 'txnId' ? (
+                        <FaCircleCheck size={11} className="text-emerald-600" />
+                      ) : (
+                        <FaCopy size={10} />
+                      )}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <div className="py-2.5 flex items-center justify-between gap-2">
+                <span className="text-muted-foreground font-medium">Paid At</span>
+                <span className="font-semibold text-foreground text-right">
+                  {order.paidAt ? new Date(order.paidAt).toLocaleString('en-IN') : 'Not Paid Yet'}
+                </span>
+              </div>
+            </div>
+
+            {(order.refundId || ['REFUND_PENDING', 'REFUNDED', 'REFUND_FAILED'].includes(order.paymentStatus)) && (
+              <div className="pt-3 border-t border-border/70 space-y-2.5 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-muted-foreground font-medium">Refund ID</span>
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="font-mono font-semibold text-foreground truncate" title={order.refundId || undefined}>
+                      {order.refundId || 'Pending Assignment'}
+                    </span>
+                    {order.refundId && (
+                      <button
+                        type="button"
+                        onClick={() => handleCopyValue('refundId', order.refundId!)}
+                        className="text-muted-foreground hover:text-foreground shrink-0"
+                        title="Copy Refund ID"
+                      >
+                        {copiedContactField === 'refundId' ? (
+                          <FaCircleCheck size={11} className="text-emerald-600" />
+                        ) : (
+                          <FaCopy size={10} />
+                        )}
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {order.refundAmount != null && (
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-muted-foreground font-medium">Refund Amount</span>
+                    <span className="font-black text-foreground">{formatINR(order.refundAmount)}</span>
+                  </div>
+                )}
+
+                {order.refundStatus && (
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-muted-foreground font-medium">Refund Status</span>
+                    <span className="font-bold text-foreground">{order.refundStatus}</span>
+                  </div>
+                )}
+
+                {order.refundedAt && (
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-muted-foreground font-medium">Refunded At</span>
+                    <span className="font-semibold text-foreground">
+                      {new Date(order.refundedAt).toLocaleString('en-IN')}
+                    </span>
+                  </div>
+                )}
+
+                {order.paymentStatus === 'REFUND_PENDING' && (
+                  <button
+                    type="button"
+                    onClick={handleSyncRefund}
+                    disabled={refundActionLoading !== null}
+                    className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white dark:bg-white dark:hover:bg-zinc-200 dark:text-zinc-950 font-bold py-2.5 text-xs transition-colors disabled:opacity-50"
+                  >
+                    <FaRotate size={11} className={refundActionLoading === 'sync' ? 'animate-spin' : ''} />
+                    {refundActionLoading === 'sync' ? 'Syncing Refund Status...' : 'Sync Refund Status'}
+                  </button>
+                )}
+
+                {order.paymentStatus === 'REFUND_FAILED' && (
+                  <div className="space-y-2 pt-1">
+                    <input
+                      type="text"
+                      value={refundRetryReason}
+                      onChange={(e) => setRefundRetryReason(e.target.value)}
+                      placeholder="Optional retry reason (e.g. Manual retry)"
+                      className="w-full rounded-xl border border-border bg-background px-3 py-2 text-xs font-medium outline-none focus:ring-2 focus:ring-rose-500/30"
+                    />
                     <button
                       type="button"
                       onClick={handleRetryRefund}
@@ -1639,158 +1959,452 @@ export default function AdminOrderDetailsPage() {
                       <FaRotate size={11} className={refundActionLoading === 'retry' ? 'animate-spin' : ''} />
                       {refundActionLoading === 'retry' ? 'Retrying Refund...' : 'Retry Refund'}
                     </button>
-                  )}
-
-                  {refundNotice && (
-                    <div
-                      className={`rounded-xl px-3 py-2 text-xs font-bold ${
-                        refundNotice.type === 'success'
-                          ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                          : 'bg-destructive/10 text-destructive'
-                      }`}
-                    >
-                      {refundNotice.text}
-                    </div>
-                  )}
-                </div>
-              )}
-
-              <div>
-                <p className="text-xs font-bold text-muted-foreground uppercase tracking-wider mb-1.5">Payment Date</p>
-                <p className="text-sm font-semibold bg-slate-50 dark:bg-zinc-800 px-3 py-2 rounded-lg">
-                  {order.paidAt ? new Date(order.paidAt).toLocaleString('en-IN') : 'Not Available'}
-                </p>
-              </div>
-            </div>
-          </div>
-
-          {/* Delivery Details */}
-          <div className="bg-white dark:bg-zinc-900 border border-border p-6 rounded-3xl shadow-sm">
-            <h4 className="font-black text-base tracking-tight flex items-center gap-2 mb-6">
-              {order.deliveryType === 'STANDARD' ? <FaTruck className="text-blue-500" /> : <FaMotorcycle className="text-emerald-500" />}
-              Delivery Details
-            </h4>
-
-            {order.deliveryType === 'STANDARD' ? (
-              <div className="space-y-4">
-                <div>
-                  <p className="text-xs font-bold text-muted-foreground uppercase tracking-wider mb-1.5">Courier Partner</p>
-                  <p className="font-bold text-sm bg-slate-50 dark:bg-zinc-800 px-3 py-2 rounded-lg">{order.courierPartner || 'Not assigned yet'}</p>
-                </div>
-                {order.trackingId && (
-                  <div>
-                    <p className="text-xs font-bold text-muted-foreground uppercase tracking-wider mb-1.5">AWB / Tracking ID</p>
-                    <div className="flex items-center gap-2">
-                      <a
-                        href={order.courierTrackingUrl || `https://www.google.com/search?q=track+${order.trackingId}+${order.courierPartner || ''}`}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1.5 font-mono text-sm text-blue-600 dark:text-blue-400 hover:underline bg-blue-50 dark:bg-blue-900/20 px-3 py-2 rounded-lg font-bold"
-                      >
-                        <span>{order.trackingId}</span>
-                        <FaArrowUpRightFromSquare size={11} />
-                      </a>
-                    </div>
                   </div>
                 )}
-                {order.shiprocketStatus && (
-                  <div>
-                    <p className="text-xs font-bold text-muted-foreground uppercase tracking-wider mb-1.5">Shiprocket Status</p>
-                    <span className="inline-block text-xs font-bold uppercase tracking-wider px-2.5 py-1 rounded-lg bg-blue-500/10 text-blue-600 dark:text-blue-400">
-                      {order.shiprocketStatus}
-                    </span>
+
+                {refundNotice && (
+                  <div
+                    className={`rounded-xl px-3 py-2 text-xs font-bold ${
+                      refundNotice.type === 'success'
+                        ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                        : 'bg-destructive/10 text-destructive'
+                    }`}
+                  >
+                    {refundNotice.text}
                   </div>
-                )}
-              </div>
-            ) : (
-              <div>
-                <p className="text-xs font-bold text-muted-foreground uppercase tracking-wider mb-1.5">Assigned Partner</p>
-                {order.deliveryPartnerInfo ? (
-                  <div className="bg-slate-50 dark:bg-zinc-800 p-4 rounded-xl border border-border">
-                    <p className="font-bold text-base">{order.deliveryPartnerInfo.name}</p>
-                    <p className="text-sm text-muted-foreground mt-1 font-mono font-medium">{order.deliveryPartnerInfo.phone}</p>
-                    <div className="mt-3 inline-block px-2.5 py-1 bg-white dark:bg-zinc-900 rounded-lg text-xs font-bold shadow-sm border border-border">
-                      🚗 {order.deliveryPartnerInfo.vehicleNo}
-                    </div>
-                  </div>
-                ) : (
-                  <p className="text-sm font-bold text-amber-600 bg-amber-50 dark:bg-amber-900/20 px-3 py-2 rounded-lg border border-amber-100 dark:border-amber-900/40">Pending Assignment</p>
                 )}
               </div>
             )}
           </div>
-
-          {/* Section 2: Complete Delivery Address */}
-          <div className="bg-white dark:bg-zinc-900 border border-border p-6 rounded-3xl shadow-sm">
-            <h4 className="font-black text-base tracking-tight flex items-center gap-2 mb-5">
-              <FaMapPin className="text-rose-500" /> Delivery Address
-            </h4>
-            <div className="bg-slate-50 dark:bg-zinc-800/80 p-4 rounded-2xl space-y-3 text-sm">
-              <div className="flex items-center justify-between gap-2">
-                <span className="font-black text-xs uppercase tracking-wider px-2.5 py-1 rounded-lg bg-white dark:bg-zinc-900 border border-border">
-                  {activeInvoice?.shippingAddress.label || order.address?.label || 'Address'}
-                </span>
-              </div>
-
-              <div>
-                <p className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider">Complete Delivery Address</p>
-                <p className="font-semibold text-foreground mt-0.5 leading-relaxed break-words">
-                  {activeInvoice ? (formatCompleteAddress(activeInvoice.shippingAddress) || 'Not Available') : (order.address?.addressLine || 'Not Available')}
-                </p>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2.5 pt-2 border-t border-border/60 text-xs">
-                <div>
-                  <p className="text-[10px] font-bold text-muted-foreground uppercase">House / Flat No.</p>
-                  <p className="font-semibold text-foreground mt-0.5 break-words">
-                    {activeInvoice?.shippingAddress.houseNumber || 'Not Available'}
-                  </p>
-                </div>
-                <div>
-                  <p className="text-[10px] font-bold text-muted-foreground uppercase">Street / Area</p>
-                  <p className="font-semibold text-foreground mt-0.5 break-words">
-                    {activeInvoice?.shippingAddress.streetArea || 'Not Available'}
-                  </p>
-                </div>
-                <div>
-                  <p className="text-[10px] font-bold text-muted-foreground uppercase">City</p>
-                  <p className="font-semibold text-foreground mt-0.5">
-                    {activeInvoice?.shippingAddress.city || order.address?.city || 'Not Available'}
-                  </p>
-                </div>
-                <div>
-                  <p className="text-[10px] font-bold text-muted-foreground uppercase">State</p>
-                  <p className="font-semibold text-foreground mt-0.5">
-                    {activeInvoice?.shippingAddress.state || order.address?.state || 'Not Available'}
-                  </p>
-                </div>
-                <div>
-                  <p className="text-[10px] font-bold text-muted-foreground uppercase">PIN Code</p>
-                  <p className="font-mono font-bold text-foreground mt-0.5">
-                    {activeInvoice?.shippingAddress.pincode || order.address?.pincode || 'Not Available'}
-                  </p>
-                </div>
-                <div>
-                  <p className="text-[10px] font-bold text-muted-foreground uppercase">Landmark</p>
-                  <p className="font-semibold text-foreground mt-0.5 break-words">
-                    {activeInvoice?.shippingAddress.landmark || 'Not Available'}
-                  </p>
-                </div>
-              </div>
-
-              {activeInvoice && !isSameBillingAsShipping(activeInvoice.shippingAddress, activeInvoice.billingAddress) && (
-                <div className="pt-2.5 border-t border-border/60">
-                  <p className="text-[10px] font-bold text-blue-600 uppercase tracking-wider">Billing Address</p>
-                  <p className="text-xs font-semibold text-foreground mt-0.5 break-words">
-                    {formatCompleteAddress(activeInvoice.billingAddress)}
-                  </p>
-                </div>
-              )}
-            </div>
-          </div>
-
         </div>
       </div>
+
+      {/* ========================================================= */}
+      {/* MODAL 1: SHIPROCKET COURIER RATES PICKER                  */}
+      {/* ========================================================= */}
+      <Dialog open={showRatesModal} onOpenChange={setShowRatesModal}>
+        <DialogContent className="sm:max-w-lg p-6 rounded-3xl">
+          <DialogHeader>
+            <DialogTitle className="text-xl font-black text-foreground flex items-center gap-2">
+              <FaTruckFast className="text-blue-600 dark:text-zinc-200" />
+              Courier Serviceability &amp; Rates
+            </DialogTitle>
+            <DialogDescription className="text-xs sm:text-sm text-muted-foreground">
+              Available Shiprocket courier partners for pincode{' '}
+              <strong className="font-mono text-foreground">{order.address?.pincode || 'N/A'}</strong> (Prepaid).
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4 pt-1">
+            {checkingRates ? (
+              <div className="py-10 flex flex-col items-center justify-center gap-3 text-muted-foreground text-xs font-semibold">
+                <FaSpinner size={22} className="animate-spin text-blue-600 dark:text-white" />
+                <span>Fetching live rates from Shiprocket...</span>
+              </div>
+            ) : courierRates.length > 0 ? (
+              <div className="max-h-72 overflow-y-auto space-y-2 pr-1">
+                {courierRates.map((c: any) => {
+                  const cId = c.courierCompanyId ?? c.courier_company_id ?? c.id
+                  const isSelected = String(selectedCourierId) === String(cId)
+                  const rateAmount = c.rate ?? c.freight_charge ?? 0
+                  const days = c.estimatedDeliveryDays ?? c.etd ?? '2-4 days'
+                  const name = c.courierName ?? c.courier_name ?? 'Courier Partner'
+
+                  return (
+                    <label
+                      key={cId}
+                      onClick={() => setSelectedCourierId(cId)}
+                      className={`flex items-center justify-between p-3.5 rounded-2xl border text-xs cursor-pointer transition-all ${
+                        isSelected
+                          ? 'bg-blue-500/10 border-blue-500/60 ring-1 ring-blue-500 dark:bg-zinc-800 dark:border-zinc-400 dark:ring-zinc-400'
+                          : 'bg-background hover:bg-muted/50 border-border'
+                      }`}
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <input
+                          type="radio"
+                          name="modalCourierSelection"
+                          checked={isSelected}
+                          onChange={() => setSelectedCourierId(cId)}
+                          className="accent-blue-600 dark:accent-white size-4 shrink-0"
+                        />
+                        <div className="min-w-0">
+                          <p className="font-bold text-sm text-foreground truncate">{name}</p>
+                          <p className="text-[11px] text-muted-foreground font-mono">Estimated Delivery: {days}</p>
+                        </div>
+                      </div>
+                      <span className="font-black text-base text-foreground shrink-0 ml-3">
+                        {formatINR(Number(rateAmount))}
+                      </span>
+                    </label>
+                  )
+                })}
+              </div>
+            ) : (
+              <div className="rounded-2xl border border-dashed border-border p-6 text-center text-xs text-muted-foreground font-medium">
+                {courierError || 'No courier rates returned for this pincode.'}
+              </div>
+            )}
+
+            <div className="flex items-center justify-between gap-3 pt-2 border-t border-border">
+              <button
+                type="button"
+                onClick={() => handleCheckCourierRates(true)}
+                disabled={checkingRates}
+                className="inline-flex items-center gap-1.5 border border-border bg-background hover:bg-muted px-3.5 py-2.5 rounded-xl text-xs font-bold transition-colors disabled:opacity-50"
+              >
+                <FaRotate size={11} className={checkingRates ? 'animate-spin' : ''} />
+                Refresh Rates
+              </button>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowRatesModal(false)}
+                  className="px-4 py-2.5 rounded-xl border border-border text-xs font-bold hover:bg-muted transition-colors"
+                >
+                  Close
+                </button>
+                {canDispatchShiprocket && courierRates.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowRatesModal(false)
+                      setShowDispatchModal(true)
+                    }}
+                    className="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white dark:bg-white dark:hover:bg-zinc-200 dark:text-zinc-950 text-xs font-bold transition-colors"
+                  >
+                    Proceed to Ship
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* ========================================================= */}
+      {/* MODAL 2: SHIPROCKET DISPATCH WORKFLOW MODAL               */}
+      {/* ========================================================= */}
+      <Dialog open={showDispatchModal} onOpenChange={setShowDispatchModal}>
+        <DialogContent className="sm:max-w-lg p-6 rounded-3xl">
+          <DialogHeader>
+            <DialogTitle className="text-xl font-black text-foreground flex items-center gap-2">
+              <FaRulerCombined className="text-blue-600 dark:text-zinc-200" />
+              Ship Order with Shiprocket
+            </DialogTitle>
+            <DialogDescription className="text-xs sm:text-sm text-muted-foreground">
+              Verify parcel dimensions, pickup hub, and automation options before creating the shipment.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4 pt-1">
+            {courierError && (
+              <div className="rounded-xl px-3.5 py-2.5 text-xs font-bold bg-destructive/10 text-destructive border border-destructive/20">
+                {courierError}
+              </div>
+            )}
+
+            <div>
+              <p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground mb-2">
+                Package Dimensions &amp; Weight
+              </p>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                {[
+                  { label: 'Length', unit: 'cm', value: lengthCm, setter: setLengthCm, min: '1', step: '1' },
+                  { label: 'Breadth', unit: 'cm', value: breadthCm, setter: setBreadthCm, min: '1', step: '1' },
+                  { label: 'Height', unit: 'cm', value: heightCm, setter: setHeightCm, min: '1', step: '1' },
+                  { label: 'Weight', unit: 'kg', value: weightKg, setter: setWeightKg, min: '0.1', step: '0.1' },
+                ].map((field) => (
+                  <div key={field.label}>
+                    <label className="block text-[11px] font-semibold text-muted-foreground mb-1">
+                      {field.label}
+                    </label>
+                    <div className="relative">
+                      <input
+                        type="number"
+                        inputMode="decimal"
+                        min={field.min}
+                        step={field.step}
+                        value={field.value}
+                        onChange={(e) => field.setter(e.target.value)}
+                        className="w-full pl-3 pr-8 py-2 rounded-xl border border-border bg-background text-sm font-mono font-bold text-foreground focus:outline-none focus:ring-2 focus:ring-blue-500/40 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                      />
+                      <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] font-bold text-muted-foreground">
+                        {field.unit}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold uppercase tracking-wider text-muted-foreground mb-1.5">
+                Pickup Location (Optional)
+              </label>
+              <input
+                type="text"
+                value={pickupLocation}
+                onChange={(e) => setPickupLocation(e.target.value)}
+                placeholder="Leave blank to use default Shiprocket warehouse"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-border bg-background text-xs sm:text-sm font-medium text-foreground focus:outline-none focus:ring-2 focus:ring-blue-500/40"
+              />
+            </div>
+
+            <div className="rounded-2xl border border-border bg-muted/20 p-3.5 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                  Selected Courier Partner
+                </p>
+                <p className="text-xs sm:text-sm font-bold text-foreground truncate mt-0.5">
+                  {selectedCourierObj
+                    ? `${selectedCourierObj.courierName ?? selectedCourierObj.courier_name} (${formatINR(Number(selectedCourierObj.rate ?? selectedCourierObj.freight_charge ?? 0))})`
+                    : 'Auto-Recommended Courier by Shiprocket'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowDispatchModal(false)
+                  handleCheckCourierRates(true)
+                }}
+                className="text-xs font-bold text-blue-600 dark:text-blue-400 hover:underline shrink-0"
+              >
+                {ratesChecked ? 'Change Courier' : 'Check Rates'}
+              </button>
+            </div>
+
+            <div className="space-y-2 rounded-2xl border border-border bg-muted/15 p-3.5 text-xs font-semibold text-foreground">
+              <label className="flex items-center gap-2.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={assignAwb}
+                  onChange={(e) => setAssignAwb(e.target.checked)}
+                  className="accent-blue-600 dark:accent-white size-4 rounded"
+                />
+                <span>Assign AWB automatically</span>
+              </label>
+              <label className="flex items-center gap-2.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={schedulePickup}
+                  onChange={(e) => setSchedulePickup(e.target.checked)}
+                  className="accent-blue-600 dark:accent-white size-4 rounded"
+                />
+                <span>Schedule Shiprocket pickup</span>
+              </label>
+              <label className="flex items-center gap-2.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={generateLabel}
+                  onChange={(e) => setGenerateLabel(e.target.checked)}
+                  className="accent-blue-600 dark:accent-white size-4 rounded"
+                />
+                <span>Generate shipping label PDF</span>
+              </label>
+            </div>
+
+            <div className="flex flex-col-reverse sm:flex-row gap-2.5 pt-2">
+              <button
+                type="button"
+                onClick={() => setShowDispatchModal(false)}
+                disabled={dispatchingCourier}
+                className="flex-1 rounded-xl border border-border bg-background hover:bg-muted px-4 py-2.5 text-xs sm:text-sm font-bold text-foreground transition-colors"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleDispatchCourier}
+                disabled={dispatchingCourier}
+                className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white dark:bg-white dark:hover:bg-zinc-200 dark:text-zinc-950 px-4 py-2.5 text-xs sm:text-sm font-bold transition-colors disabled:opacity-50"
+              >
+                {dispatchingCourier ? <FaSpinner size={13} className="animate-spin" /> : <FaTruckFast size={13} />}
+                {dispatchingCourier ? 'Dispatching...' : 'Confirm & Ship Order'}
+              </button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* ========================================================= */}
+      {/* MODAL 3: LIVE COURIER SCAN TIMELINE MODAL                 */}
+      {/* ========================================================= */}
+      <Dialog open={showTrackingModal} onOpenChange={setShowTrackingModal}>
+        <DialogContent className="sm:max-w-lg p-6 rounded-3xl">
+          <DialogHeader>
+            <DialogTitle className="text-xl font-black text-foreground flex items-center gap-2">
+              <FaTruckFast className="text-blue-600 dark:text-zinc-200" />
+              Live Courier Tracking
+            </DialogTitle>
+            <DialogDescription className="text-xs sm:text-sm text-muted-foreground">
+              AWB <strong className="font-mono text-foreground">{order.trackingId}</strong> via{' '}
+              <strong className="text-foreground">{order.courierPartner || 'Shiprocket'}</strong>
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4 pt-1">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-border bg-muted/20 px-4 py-3 text-xs">
+              <div>
+                <span className="text-muted-foreground">Current Status:</span>{' '}
+                <strong className="text-foreground">
+                  {adminCourierTracking?.shiprocketStatus || order.shiprocketStatus || 'In Progress'}
+                </strong>
+              </div>
+              <button
+                type="button"
+                onClick={handleRefreshCourierTracking}
+                disabled={refreshingCourierTracking}
+                className="inline-flex items-center gap-1.5 font-bold text-blue-600 dark:text-blue-400 hover:underline disabled:opacity-50"
+              >
+                <FaRotate size={11} className={refreshingCourierTracking ? 'animate-spin' : ''} />
+                {refreshingCourierTracking ? 'Syncing...' : 'Refresh Scans'}
+              </button>
+            </div>
+
+            {refreshingCourierTracking && !adminCourierTracking?.scans?.length ? (
+              <div className="py-10 flex flex-col items-center justify-center gap-2 text-xs text-muted-foreground">
+                <FaSpinner size={20} className="animate-spin text-blue-600 dark:text-white" />
+                <span>Syncing live scans from Shiprocket...</span>
+              </div>
+            ) : adminCourierTracking?.scans && adminCourierTracking.scans.length > 0 ? (
+              <div className="max-h-72 overflow-y-auto space-y-2.5 pr-1">
+                {adminCourierTracking.scans.map((scan, idx) => (
+                  <div
+                    key={idx}
+                    className="rounded-xl border border-border/70 bg-muted/15 p-3 text-xs space-y-1"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <span className="font-bold text-foreground leading-snug">
+                        {scan.activity || scan.status || 'Scan update'}
+                      </span>
+                      {scan.date && (
+                        <span className="font-mono text-[10px] text-muted-foreground shrink-0">
+                          {new Date(scan.date).toLocaleString('en-IN', {
+                            month: 'short',
+                            day: 'numeric',
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                        </span>
+                      )}
+                    </div>
+                    {scan.location && (
+                      <p className="text-[11px] text-muted-foreground flex items-center gap-1">
+                        <FaMapPin size={9} className="text-blue-500" />
+                        <span>{scan.location}</span>
+                      </p>
+                    )}
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="rounded-2xl border border-dashed border-border p-6 text-center text-xs text-muted-foreground font-medium">
+                No scan events returned yet by Shiprocket. Check again shortly.
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-border">
+              {order.courierTrackingUrl && (
+                <a
+                  href={order.courierTrackingUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 border border-border bg-background hover:bg-muted px-4 py-2.5 rounded-xl text-xs font-bold transition-colors"
+                >
+                  <span>Open Courier Portal</span>
+                  <FaArrowUpRightFromSquare size={11} />
+                </a>
+              )}
+              <button
+                type="button"
+                onClick={() => setShowTrackingModal(false)}
+                className="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white dark:bg-white dark:text-zinc-950 text-xs font-bold transition-colors"
+              >
+                Done
+              </button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* ========================================================= */}
+      {/* MODAL 4: HYPERLOCAL RIDER ASSIGNMENT & GPS SIMULATION     */}
+      {/* ========================================================= */}
+      <Dialog open={showHyperlocalModal} onOpenChange={setShowHyperlocalModal}>
+        <DialogContent className="sm:max-w-md p-6 rounded-3xl">
+          <DialogHeader>
+            <DialogTitle className="text-xl font-black text-foreground flex items-center gap-2">
+              <FaMotorcycle className="text-emerald-600" />
+              Hyperlocal Rider Dispatch
+            </DialogTitle>
+            <DialogDescription className="text-xs sm:text-sm text-muted-foreground">
+              Assign a delivery partner manually or broadcast test GPS coordinates.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4 pt-2">
+            <Select value={selectedAgentId} onValueChange={(val) => setSelectedAgentId(val || '')}>
+              <SelectTrigger className="w-full rounded-xl px-4 h-11 text-sm font-bold">
+                {selectedPartnerObj ? (
+                  <span>
+                    {selectedPartnerObj.name} ({selectedPartnerObj.vehicleNo})
+                  </span>
+                ) : (
+                  <span className="text-muted-foreground">Select Delivery Partner...</span>
+                )}
+              </SelectTrigger>
+              <SelectContent>
+                {selectablePartnersList.map((item) => (
+                  <SelectItem key={item.id} value={item.id} className="font-medium">
+                    {item.name} ({item.vehicleNo}){item.available ? '' : ' — Inactive'}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+
+            <button
+              type="button"
+              onClick={handleAssignAgent}
+              disabled={!selectedAgentId || assigning || autoDispatching}
+              className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-2.5 rounded-xl text-sm transition-colors disabled:opacity-50"
+            >
+              {assigning ? 'Assigning...' : 'Assign Delivery Partner'}
+            </button>
+
+            {order.deliveryPartnerInfo && (
+              <div className="pt-3 border-t border-border space-y-2">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                  Live Map Testing Tools
+                </p>
+                <button
+                  type="button"
+                  onClick={toggleContinuousSimulation}
+                  className={`w-full flex items-center justify-center gap-2 font-bold py-2.5 rounded-xl transition-colors text-xs border ${
+                    isSimulatingLive
+                      ? 'bg-rose-500/15 text-rose-700 dark:text-rose-400 border-rose-300 dark:border-rose-800 animate-pulse'
+                      : 'bg-emerald-600/10 hover:bg-emerald-600/20 text-emerald-800 dark:text-emerald-300 border-emerald-300/60 dark:border-emerald-800/60'
+                  }`}
+                >
+                  <FaLocationCrosshairs size={13} />
+                  {isSimulatingLive ? 'Stop Continuous Movement' : 'Start Continuous Live Movement'}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleSimulateGps}
+                  disabled={simulatingGps || isSimulatingLive}
+                  className="w-full flex items-center justify-center gap-2 bg-background hover:bg-muted text-muted-foreground font-bold py-2 rounded-xl transition-colors disabled:opacity-50 text-xs border border-border"
+                >
+                  <FaBolt size={11} />
+                  {simulatingGps ? 'Broadcasting Ping...' : 'Send Single GPS Ping'}
+                </button>
+              </div>
+            )}
+          </div>
+        </DialogContent>
+      </Dialog>
 
       {/* Off-screen Printable Sheet for instant Print */}
       {activeInvoice && (
@@ -1825,8 +2439,8 @@ export default function AdminOrderDetailsPage() {
                   Paid Order — Automatic Pine Labs Refund
                 </p>
                 <p className="text-foreground font-medium leading-relaxed">
-                  Cancelling this paid order will trigger an automatic refund of{' '}
-                  <strong>{formatINR(order.totalAmount)}</strong> via Pine Labs and restock inventory.
+                  Cancelling this paid order will automatically restock inventory, cancel Shiprocket (if synced), and trigger a Pine Labs refund of{' '}
+                  <strong>{formatINR(order.totalAmount)}</strong>.
                 </p>
               </div>
             ) : (

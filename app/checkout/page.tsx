@@ -55,6 +55,9 @@ export default function CheckoutPage() {
 
   // New/edit structured address form state
   const [label, setLabel] = useState('Home')
+  const [addrRecipientName, setAddrRecipientName] = useState('')
+  const [addrPhone, setAddrPhone] = useState('')
+  const [addrPhoneError, setAddrPhoneError] = useState('')
   const [houseNumber, setHouseNumber] = useState('')
   const [streetArea, setStreetArea] = useState('')
   const [landmark, setLandmark] = useState('')
@@ -221,6 +224,13 @@ export default function CheckoutPage() {
 
   const handleSaveAddress = async (e: React.FormEvent) => {
     e.preventDefault()
+    const cleanAddrPhone = addrPhone.replace(/\D/g, '')
+    if (addrPhone.trim() && cleanAddrPhone.length !== 10) {
+      setAddrPhoneError('Please enter a valid 10-digit contact phone number.')
+      return
+    }
+    setAddrPhoneError('')
+
     const combinedAddressLine = buildCombinedAddressLine({ houseNumber, streetArea, landmark })
     if (!combinedAddressLine || !city || !state || !pincode) {
       showToast({ message: 'Please enter House/Flat No., Street/Area, City, State and PIN Code', type: 'error' })
@@ -232,18 +242,25 @@ export default function CheckoutPage() {
       const effectiveLng = lng != null ? Number(lng) : 77.3910
       const token = Cookies.get('accessToken')
 
+      const dtoPayload = {
+        label,
+        recipientName: addrRecipientName.trim() || customerName.trim() || undefined,
+        phone: cleanAddrPhone || customerPhone.replace(/\D/g, '').slice(-10) || undefined,
+        landmark: landmark.trim() || undefined,
+        addressLine: combinedAddressLine,
+        city,
+        state,
+        pincode,
+        lat: effectiveLat,
+        lng: effectiveLng,
+        latitude: effectiveLat,
+        longitude: effectiveLng,
+      }
+
       let savedAddr: AddressResponseDTO
       if (editingAddressId) {
         const res = await apiClient.updateAddress(editingAddressId, {
-          label,
-          addressLine: combinedAddressLine,
-          city,
-          state,
-          pincode,
-          lat: effectiveLat,
-          lng: effectiveLng,
-          latitude: effectiveLat,
-          longitude: effectiveLng,
+          ...dtoPayload,
           isDefault: addresses.find((a) => a.id === editingAddressId)?.isDefault || false,
         })
         savedAddr = res.data.data
@@ -251,15 +268,7 @@ export default function CheckoutPage() {
         showToast({ message: 'Address updated', type: 'success' })
       } else {
         const res = await apiClient.createAddress({
-          label,
-          addressLine: combinedAddressLine,
-          city,
-          state,
-          pincode,
-          lat: effectiveLat,
-          lng: effectiveLng,
-          latitude: effectiveLat,
-          longitude: effectiveLng,
+          ...dtoPayload,
           isDefault: addresses.length === 0,
         })
         savedAddr = res.data.data
@@ -272,8 +281,8 @@ export default function CheckoutPage() {
         const metaPayload = {
           addressId: savedAddr.id,
           label,
-          fullName: customerName.trim(),
-          mobile: customerPhone.trim(),
+          fullName: dtoPayload.recipientName || customerName.trim(),
+          mobile: dtoPayload.phone || customerPhone.trim(),
           email: customerEmail.trim(),
           houseNumber: houseNumber.trim(),
           streetArea: streetArea.trim(),
@@ -302,6 +311,9 @@ export default function CheckoutPage() {
       setShowAddressModal(false)
       setEditingAddressId(null)
       setLabel('Home')
+      setAddrRecipientName('')
+      setAddrPhone('')
+      setAddrPhoneError('')
       setHouseNumber('')
       setStreetArea('')
       setLandmark('')
@@ -320,6 +332,10 @@ export default function CheckoutPage() {
   const openNewAddress = () => {
     setEditingAddressId(null)
     setLabel('Home')
+    setAddrRecipientName(customerName.trim())
+    const cleanDefaultPhone = customerPhone.replace(/\D/g, '')
+    setAddrPhone(cleanDefaultPhone.length > 10 ? cleanDefaultPhone.slice(-10) : cleanDefaultPhone)
+    setAddrPhoneError('')
     setHouseNumber('')
     setStreetArea('')
     setLandmark('')
@@ -336,17 +352,21 @@ export default function CheckoutPage() {
     const profile = addressProfiles[addr.id]
     setEditingAddressId(addr.id)
     setLabel(addr.label)
+    setAddrRecipientName(addr.recipientName || profile?.fullName || '')
+    const rawPhone = (addr.phone || profile?.mobile || '').replace(/\D/g, '')
+    setAddrPhone(rawPhone.length > 10 ? rawPhone.slice(-10) : rawPhone)
+    setAddrPhoneError('')
     if (profile?.houseNumber || profile?.streetArea) {
       setHouseNumber(profile.houseNumber || '')
       setStreetArea(profile.streetArea || '')
-      setLandmark(profile.landmark || '')
+      setLandmark(addr.landmark || profile.landmark || '')
     } else {
       const cleanLine = (addr.addressLine || '').replace(/,\s*Landmark:\s*([^,]+)$/i, '')
       const landmarkMatch = (addr.addressLine || '').match(/(?:Landmark\s*:\s*|Near\s+)([^,]+)$/i)
       const parts = cleanLine.split(',').map(s => s.trim()).filter(Boolean)
       setHouseNumber(parts[0] || cleanLine)
       setStreetArea(parts.slice(1).join(', ') || '')
-      setLandmark(landmarkMatch?.[1]?.trim() || '')
+      setLandmark(addr.landmark || landmarkMatch?.[1]?.trim() || '')
     }
     setCity(addr.city)
     setState(addr.state)
@@ -413,7 +433,6 @@ export default function CheckoutPage() {
       const res = await apiClient.placeOrder({
         addressId: selectedAddressId,
         paymentMethod: 'ONLINE',
-        deliveryType: 'STANDARD',
         returnUrl: `${window.location.origin}/payment/callback`,
       })
       const order = res.data.data
@@ -698,7 +717,22 @@ export default function CheckoutPage() {
                                   </button>
                                 </div>
                               </div>
+                              {(addr.recipientName || addr.phone || addressProfiles[addr.id]?.fullName || addressProfiles[addr.id]?.mobile) && (
+                                <p className="text-xs font-bold text-foreground/90 mb-1">
+                                  {addr.recipientName || addressProfiles[addr.id]?.fullName}
+                                  {(addr.phone || addressProfiles[addr.id]?.mobile) && (
+                                    <span className="font-mono text-muted-foreground font-semibold ml-2">
+                                      {addr.phone || addressProfiles[addr.id]?.mobile}
+                                    </span>
+                                  )}
+                                </p>
+                              )}
                               <p className="text-sm font-bold text-foreground leading-snug">{addr.addressLine}</p>
+                              {(addr.landmark || addressProfiles[addr.id]?.landmark) && (
+                                <p className="text-[11px] text-muted-foreground mt-1">
+                                  Landmark: {addr.landmark || addressProfiles[addr.id]?.landmark}
+                                </p>
+                              )}
                               <p className="text-xs text-muted-foreground mt-1.5 font-medium">
                                 {addr.city}, {addr.state} - {addr.pincode}
                               </p>
@@ -1051,6 +1085,38 @@ export default function CheckoutPage() {
                     {lbl}
                   </button>
                 ))}
+              </div>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:col-span-2">
+              <div className="space-y-1.5">
+                <label className="text-xs font-bold text-muted-foreground uppercase tracking-wider">
+                  Recipient Name
+                </label>
+                <input
+                  type="text"
+                  value={addrRecipientName}
+                  onChange={(e) => setAddrRecipientName(e.target.value)}
+                  className="w-full rounded-xl border border-border bg-background px-4 py-3 text-sm outline-none focus:border-primary focus:ring-1 focus:ring-primary font-semibold transition-all"
+                  placeholder="Recipient full name"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <label className="text-xs font-bold text-muted-foreground uppercase tracking-wider">
+                  Contact Phone (10 digits)
+                </label>
+                <input
+                  type="tel"
+                  inputMode="numeric"
+                  maxLength={10}
+                  value={addrPhone}
+                  onChange={(e) => {
+                    setAddrPhone(e.target.value.replace(/\D/g, '').slice(0, 10))
+                    setAddrPhoneError('')
+                  }}
+                  className="w-full rounded-xl border border-border bg-background px-4 py-3 text-sm font-mono outline-none focus:border-primary focus:ring-1 focus:ring-primary font-semibold transition-all"
+                  placeholder="9876543210"
+                />
+                {addrPhoneError && <p className="text-[11px] text-rose-500 font-bold">{addrPhoneError}</p>}
               </div>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

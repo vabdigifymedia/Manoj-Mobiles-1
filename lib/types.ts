@@ -509,10 +509,21 @@ export type OrderPaymentStatus =
   | 'REFUNDED'
   | 'REFUND_FAILED'
 
+export interface OrderStatusHistoryDTO {
+  status: string
+  changedAt: string
+  note?: string | null
+  updatedBy?: string | null
+}
+
 // --- Order ---
 export interface OrderResponseDTO {
   id: string
   orderNumber: string
+  userId?: string | null
+  customerName?: string | null
+  customerPhone?: string | null
+  customerEmail?: string | null
   orderStatus: 'PLACED' | 'CONFIRMED' | 'PACKED' | 'SHIPPED' | 'OUT_FOR_DELIVERY' | 'DELIVERED' | 'CANCELLED' | 'RETURNED' | 'PAYMENT_FAILED'
   deliveryType?: 'HYPERLOCAL' | 'STANDARD'
   trackingId?: string | null
@@ -529,6 +540,7 @@ export interface OrderResponseDTO {
   gstAmount?: number
   invoiceNumber?: string
   paymentMethod: 'COD' | 'CARD' | 'UPI' | 'WALLET' | 'ONLINE'
+  paymentMode?: string | null
   paymentStatus: OrderPaymentStatus
   paymentUrl?: string
   txnId?: string
@@ -542,9 +554,11 @@ export interface OrderResponseDTO {
   cancellationReason?: string | null
   paidAt?: string
   placedAt: string
+  updatedAt?: string | null
   expectedDeliveryDate?: string
   orderItems: OrderItemResponseDTO[]
   address?: AddressResponseDTO
+  statusHistory?: OrderStatusHistoryDTO[]
 }
 
 export interface OrderItemResponseDTO {
@@ -552,6 +566,7 @@ export interface OrderItemResponseDTO {
   variantId: string
   variantName: string
   productName: string
+  sku?: string | null
   primaryImageUrl?: string
   qty: number
   price: number
@@ -825,6 +840,9 @@ export interface UpdateProfileRequestDTO {
 // --- Address ---
 export interface AddressRequestDTO {
   label: string
+  recipientName?: string
+  phone?: string
+  landmark?: string
   addressLine: string
   city: string
   state: string
@@ -840,6 +858,9 @@ export interface AddressResponseDTO {
   id: string
   userId: string
   label: string
+  recipientName?: string | null
+  phone?: string | null
+  landmark?: string | null
   addressLine: string
   city: string
   state: string
@@ -1029,10 +1050,45 @@ export interface CourierServiceabilityResponseDTO {
 
 export interface CourierDispatchRequestDTO {
   courierId?: number | string
+  pickupLocation?: string
   lengthCm?: number
   breadthCm?: number
   heightCm?: number
   weightKg?: number
+  assignAwb?: boolean
+  schedulePickup?: boolean
+  generateLabel?: boolean
+}
+
+// --- Admin Returns ---
+export type ReturnRequestStatus =
+  | 'REQUESTED'
+  | 'PENDING'
+  | 'APPROVED'
+  | 'REJECTED'
+  | 'PICKED_UP'
+  | 'RECEIVED'
+  | 'REFUNDED'
+
+export interface ReturnRequestResponseDTO {
+  id: string
+  orderId?: string
+  orderNumber?: string | null
+  orderItemId?: string
+  productName?: string | null
+  variantName?: string | null
+  sku?: string | null
+  qty?: number
+  customerName?: string | null
+  customerEmail?: string | null
+  customerPhone?: string | null
+  reason?: string | null
+  comments?: string | null
+  status: ReturnRequestStatus | string
+  refundAmount?: number | null
+  refundId?: string | null
+  createdAt?: string
+  updatedAt?: string
 }
 
 export interface CourierDispatchResponseDTO {

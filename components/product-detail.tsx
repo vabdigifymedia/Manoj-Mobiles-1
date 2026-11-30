@@ -563,7 +563,9 @@ export function ProductDetailClient({ product: initialProduct }: { product: Prod
                   </p>
                 )}
                 <div className="grid gap-2">
-                  {deliveryOptions.options.map((opt) => (
+                  {deliveryOptions.options
+                    .filter((opt) => !(opt.type === 'HYPERLOCAL' && !opt.available))
+                    .map((opt) => (
                     <div
                       key={opt.type}
                       className={`rounded-xl border p-3 text-xs transition-colors ${
@@ -582,11 +584,6 @@ export function ProductDetailClient({ product: initialProduct }: { product: Prod
                             <FaTruckFast size={12} className="text-emerald-600" />
                           )}
                           <span>{opt.label}</span>
-                          {opt.available && deliveryOptions.recommendedType === opt.type && (
-                            <span className="rounded-full bg-orange-500/15 px-1.5 py-0.5 text-[10px] font-black text-orange-600 dark:text-orange-400">
-                              FASTEST
-                            </span>
-                          )}
                         </div>
                         {opt.available ? (
                           <span className="font-black text-emerald-600 dark:text-emerald-400 shrink-0">
@@ -601,10 +598,7 @@ export function ProductDetailClient({ product: initialProduct }: { product: Prod
                       </p>
                       {opt.available && (
                         <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px] font-semibold text-muted-foreground">
-                          {opt.liveTrackingSupported && (
-                            <span className="text-orange-600 dark:text-orange-400">• Live GPS Map Tracking</span>
-                          )}
-                          <span>• Online Payment (UPI, Cards, Wallets)</span>
+                          <span>• Online Payment (UPI, Cards, Wallets via Pine Labs)</span>
                         </div>
                       )}
                     </div>

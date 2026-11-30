@@ -85,7 +85,8 @@ export default function OrderDetailsPage() {
     setPayingNow(true)
     try {
       sessionStorage.setItem(PENDING_PAYMENT_ORDER_KEY, order.id)
-      const res = await apiClient.retryPayment(order.id)
+      const returnUrl = `${window.location.origin}/orders/${order.id}/payment-status`
+      const res = await apiClient.retryPayment(order.id, returnUrl)
       const payload = ((res.data as any)?.data ?? res.data) as Partial<OrderResponseDTO>
       const paymentUrl = payload?.paymentUrl || (res.data as any)?.paymentUrl
       if (paymentUrl) {
@@ -297,7 +298,7 @@ export default function OrderDetailsPage() {
             )}
           </div>
           <p className="text-xs sm:text-sm text-muted-foreground font-medium">
-            UPI refunds usually reflect within minutes; Cards/NetBanking take 5–7 business days.
+            UPI refunds reflect quickly; Cards/NetBanking take 5–7 business days.
           </p>
         </div>
       )}
@@ -518,9 +519,20 @@ export default function OrderDetailsPage() {
           <div className="bg-white dark:bg-zinc-900 border border-border rounded-3xl p-6 shadow-sm">
             <h3 className="text-lg font-black tracking-tight mb-4">Delivery Address</h3>
             {order.address ? (
-              <div className="text-sm text-muted-foreground leading-relaxed">
-                <p className="font-bold text-foreground mb-1">{order.address.label || 'Delivery Address'}</p>
+              <div className="text-sm text-muted-foreground leading-relaxed space-y-1">
+                <p className="font-bold text-foreground">{order.address.label || 'Delivery Address'}</p>
+                {(order.address.recipientName || order.address.phone) && (
+                  <p className="font-semibold text-foreground text-xs">
+                    {order.address.recipientName}
+                    {order.address.phone && (
+                      <span className="font-mono text-muted-foreground ml-2">{order.address.phone}</span>
+                    )}
+                  </p>
+                )}
                 <p>{order.address.addressLine}</p>
+                {order.address.landmark && (
+                  <p className="text-xs text-muted-foreground">Landmark: {order.address.landmark}</p>
+                )}
                 <p>
                   {order.address.city}, {order.address.state} -{' '}
                   <span className="font-mono">{order.address.pincode}</span>
