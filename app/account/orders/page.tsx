@@ -85,9 +85,25 @@ export default function OrdersPage() {
 
   return (
     <div className="space-y-6 animate-in fade-in duration-500">
-      <div>
-        <h2 className="text-2xl font-black tracking-tight">My Orders</h2>
-        <p className="text-muted-foreground mt-1">Track, pay, or manage your purchases and refunds</p>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h2 className="text-2xl font-black tracking-tight">My Orders</h2>
+          <p className="text-muted-foreground mt-1 text-sm">
+            Track, pay, or manage your purchases and refunds
+          </p>
+        </div>
+
+        <div className="inline-flex rounded-xl border border-border bg-white dark:bg-zinc-900 p-1 self-start sm:self-auto">
+          <span className="px-3.5 py-1.5 rounded-lg text-xs font-bold bg-blue-600 text-white dark:bg-white dark:text-zinc-950">
+            My Orders
+          </span>
+          <Link
+            href="/account/returns"
+            className="px-3.5 py-1.5 rounded-lg text-xs font-bold text-muted-foreground hover:text-foreground transition-colors"
+          >
+            My Returns
+          </Link>
+        </div>
       </div>
 
       {orders.length === 0 ? (

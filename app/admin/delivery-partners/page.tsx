@@ -4,11 +4,13 @@ import { useState, useEffect } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { FaPlus, FaPen, FaTrashCan, FaMotorcycle, FaMagnifyingGlass, FaChevronLeft, FaChevronRight, FaCopy, FaCheck } from 'react-icons/fa6'
 import { apiClient } from '@/lib/apiClient'
+import { useAdminSettings } from '@/lib/admin-settings-context'
 import type { DeliveryPartnerResponseDTO, CreateDeliveryPartnerRequestDTO, UpdateDeliveryPartnerRequestDTO } from '@/lib/types'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Switch } from '@/components/ui/switch'
 
 export default function AdminDeliveryPartnersPage() {
+  const { hyperlocalEnabled, loadingSettings } = useAdminSettings()
   const [partners, setPartners] = useState<DeliveryPartnerResponseDTO[]>([])
   const [loading, setLoading] = useState(true)
   
@@ -31,15 +33,20 @@ export default function AdminDeliveryPartnersPage() {
   }
 
   useEffect(() => {
+    if (!hyperlocalEnabled) {
+      setLoading(false)
+      return
+    }
     fetchData()
-  }, [page])
+  }, [page, hyperlocalEnabled])
 
   useEffect(() => {
+    if (!hyperlocalEnabled) return
     // Reset page on search change
     setPage(0)
     const timeout = setTimeout(fetchData, 300)
     return () => clearTimeout(timeout)
-  }, [searchTerm])
+  }, [searchTerm, hyperlocalEnabled])
 
   const fetchData = async () => {
     setLoading(true)
@@ -116,6 +123,29 @@ export default function AdminDeliveryPartnersPage() {
   const openEditModal = (partner: DeliveryPartnerResponseDTO) => {
     setEditingPartner(partner)
     setIsModalOpen(true)
+  }
+
+  if (!loadingSettings && !hyperlocalEnabled) {
+    return (
+      <div className="max-w-3xl mx-auto py-12">
+        <div className="rounded-3xl border border-border bg-card p-8 text-center shadow-xs space-y-4">
+          <div className="mx-auto grid size-14 place-items-center rounded-2xl bg-amber-500/10 text-amber-600 dark:text-amber-400">
+            <FaMotorcycle size={26} />
+          </div>
+          <div className="space-y-1.5">
+            <span className="inline-flex items-center rounded-full bg-amber-500/15 border border-amber-500/30 px-3 py-1 text-[11px] font-black uppercase tracking-wider text-amber-700 dark:text-amber-300">
+              Hyperlocal Delivery: Inactive
+            </span>
+            <h1 className="text-2xl font-black tracking-tight text-foreground pt-2">
+              Delivery Partners Paused
+            </h1>
+            <p className="text-sm text-muted-foreground max-w-md mx-auto">
+              Hyperlocal delivery is disabled on the backend (<code>HYPERLOCAL_ENABLED=false</code>). All customer orders currently route through Standard Courier Delivery via Shiprocket.
+            </p>
+          </div>
+        </div>
+      </div>
+    )
   }
 
   return (

@@ -31,6 +31,7 @@ import {
 } from 'react-icons/fa6'
 import { PanelLeftClose, PanelLeftOpen, Sun, Moon } from 'lucide-react'
 import { AuthProvider, useAuth } from '@/lib/auth-context'
+import { AdminSettingsProvider, useAdminSettings } from '@/lib/admin-settings-context'
 import { bulkInquiryService } from '@/lib/bulkInquiryService'
 
 interface NavItem {
@@ -59,6 +60,7 @@ function AdminShell({ children }: { children: React.ReactNode }) {
   const [pendingEmiCount, setPendingEmiCount] = useState(0)
 
   const { isAuthenticated, user, logout, loading } = useAuth()
+  const { hyperlocalEnabled } = useAdminSettings()
 
   useEffect(() => {
     setMounted(true)
@@ -179,7 +181,9 @@ function AdminShell({ children }: { children: React.ReactNode }) {
         title: 'Delivery',
         items: [
           { label: 'Delivery Zones', icon: FaMapLocationDot, href: '/admin/locations' },
-          { label: 'Delivery Partners', icon: FaMotorcycle, href: '/admin/delivery-partners' },
+          ...(hyperlocalEnabled
+            ? [{ label: 'Delivery Partners', icon: FaMotorcycle, href: '/admin/delivery-partners' }]
+            : []),
         ],
       },
       {
@@ -199,7 +203,7 @@ function AdminShell({ children }: { children: React.ReactNode }) {
         ],
       },
     ],
-    [pendingInquiryCount, pendingEmiCount]
+    [pendingInquiryCount, pendingEmiCount, hyperlocalEnabled]
   )
 
   const currentSectionTitle = useMemo(() => {
@@ -465,10 +469,22 @@ function AdminShell({ children }: { children: React.ReactNode }) {
   )
 }
 
+function AdminSettingsGate({ children }: { children: React.ReactNode }) {
+  const { isAuthenticated } = useAuth()
+  const pathname = usePathname()
+  return (
+    <AdminSettingsProvider enabled={Boolean(isAuthenticated && pathname !== '/admin/login')}>
+      {children}
+    </AdminSettingsProvider>
+  )
+}
+
 export default function AdminLayout({ children }: { children: React.ReactNode }) {
   return (
     <AuthProvider>
-      <AdminShell>{children}</AdminShell>
+      <AdminSettingsGate>
+        <AdminShell>{children}</AdminShell>
+      </AdminSettingsGate>
     </AuthProvider>
   )
 }

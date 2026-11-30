@@ -1,8 +1,8 @@
 'use client'
 
-import React, { createContext, useContext, useEffect, useState } from 'react'
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react'
 import { apiClient } from '@/lib/apiClient'
-import type { CartResponseDTO, CartItemResponseDTO } from '@/lib/types'
+import type { CartResponseDTO, CartItemResponseDTO, StoreSettingResponseDTO } from '@/lib/types'
 import { useAuth } from '@/lib/auth-context'
 
 export type ToastOptions = {
@@ -33,6 +33,11 @@ type StoreContextType = {
   toggleCompare: (variantId: string, categoryId: string, productId: string) => void
   isInCompare: (variantId: string) => boolean
   clearCompare: () => void
+
+  // Feature-Flag Store Settings (GET /api/public/settings)
+  storeSettings: StoreSettingResponseDTO | null
+  hyperlocalEnabled: boolean
+  refreshStoreSettings: () => Promise<void>
 }
 
 const StoreContext = createContext<StoreContextType | undefined>(undefined)
@@ -71,8 +76,24 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [cart, setCart] = useState<CartResponseDTO | null>(null)
   const [wishlist, setWishlist] = useState<any[]>([])
   const [compareItems, setCompareItems] = useState<{ variantId: string, categoryId: string, productId: string }[]>([])
-  
+  const [storeSettings, setStoreSettings] = useState<StoreSettingResponseDTO | null>(null)
+
   const [toast, setToast] = useState<ToastOptions | null>(null)
+
+  const refreshStoreSettings = useCallback(async () => {
+    try {
+      const res = await apiClient.getPublicStoreSettings()
+      if (res.data?.data) {
+        setStoreSettings(res.data.data)
+      }
+    } catch {
+      // Safe fallback to hyperlocalEnabled = false
+    }
+  }, [])
+
+  useEffect(() => {
+    refreshStoreSettings()
+  }, [refreshStoreSettings])
 
   useEffect(() => {
     if (typeof window !== 'undefined' && !isAuthenticated) {
@@ -448,7 +469,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   }
 
   return (
-    <StoreContext.Provider value={{ cart, cartCount, cartTotal, addToCart, removeFromCart, updateQuantity, clearCart, showToast, fetchCart, wishlist, toggleWishlist, removeFromWishlist, compareItems, addToCompare, removeFromCompare, toggleCompare, isInCompare, clearCompare }}>
+    <StoreContext.Provider value={{ cart, cartCount, cartTotal, addToCart, removeFromCart, updateQuantity, clearCart, showToast, fetchCart, wishlist, toggleWishlist, removeFromWishlist, compareItems, addToCompare, removeFromCompare, toggleCompare, isInCompare, clearCompare, storeSettings, hyperlocalEnabled: storeSettings?.hyperlocalEnabled === true, refreshStoreSettings }}>
       {children}
       
       {/* Toast UI - Fixed Top Right */}

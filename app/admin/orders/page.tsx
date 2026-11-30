@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation'
 import Cookies from 'js-cookie'
 import { FaCircleCheck, FaArrowLeft, FaArrowRotateLeft, FaBox, FaClock, FaTruckFast, FaCircleXmark, FaMotorcycle, FaFileInvoice, FaDownload, FaEye, FaUser, FaCopy } from 'react-icons/fa6'
 import { apiClient, formatINR } from '@/lib/apiClient'
+import { useAdminSettings } from '@/lib/admin-settings-context'
 import { OrderResponseDTO, DeliveryPartnerResponseDTO } from '@/lib/types'
 import { getAdminPaymentStatusBadge, getPgTransactionId } from '@/lib/orderStatusDisplay'
 import type { OrderMetadataRecord, ResolvedOrderInvoiceData, StoredAddressProfile } from '@/lib/invoiceCalculator'
@@ -30,6 +31,7 @@ const statusOrder = ['PLACED', 'CONFIRMED', 'PACKED', 'SHIPPED', 'OUT_FOR_DELIVE
 
 export default function AdminOrdersPage() {
   const router = useRouter()
+  const { hyperlocalEnabled } = useAdminSettings()
   const [orders, setOrders] = useState<OrderResponseDTO[]>([])
   const [loading, setLoading] = useState(true)
   const [page, setPage] = useState(0)
@@ -127,10 +129,21 @@ export default function AdminOrdersPage() {
     }
   }
 
-  useEffect(() => { 
-    loadOrders(page) 
-    loadPartners()
+  useEffect(() => {
+    loadOrders(page)
   }, [page])
+
+  useEffect(() => {
+    if (hyperlocalEnabled) {
+      loadPartners()
+    } else {
+      setIsBulkAssignMode(false)
+      setSelectedOrderIds(new Set())
+      if (activeTab === 'HYPERLOCAL_UNASSIGNED') {
+        setActiveTab('ALL')
+      }
+    }
+  }, [hyperlocalEnabled])
 
   // Computed Filtered Orders for Tabs
   const filteredOrders = orders.filter(o => {
@@ -226,15 +239,17 @@ export default function AdminOrdersPage() {
           <h1 className="text-3xl font-black">Orders</h1>
           <p className="mt-1 text-sm text-muted-foreground">Manage and track customer orders ({totalElements} total)</p>
         </div>
-        <button 
-          onClick={() => {
-            setIsBulkAssignMode(!isBulkAssignMode)
-            setSelectedOrderIds(new Set())
-          }}
-          className={`px-4 py-2 font-bold rounded-xl text-sm transition-all border shadow-sm ${isBulkAssignMode ? 'bg-emerald-600 text-white border-emerald-600 hover:bg-emerald-700' : 'bg-background border-border text-foreground hover:bg-muted'}`}
-        >
-          {isBulkAssignMode ? 'Cancel Bulk Assign' : 'Bulk Assign Mode'}
-        </button>
+        {hyperlocalEnabled && (
+          <button 
+            onClick={() => {
+              setIsBulkAssignMode(!isBulkAssignMode)
+              setSelectedOrderIds(new Set())
+            }}
+            className={`px-4 py-2 font-bold rounded-xl text-sm transition-all border shadow-sm ${isBulkAssignMode ? 'bg-emerald-600 text-white border-emerald-600 hover:bg-emerald-700' : 'bg-background border-border text-foreground hover:bg-muted'}`}
+          >
+            {isBulkAssignMode ? 'Cancel Bulk Assign' : 'Bulk Assign Mode'}
+          </button>
+        )}
       </div>
 
       {/* Tabs */}
@@ -242,7 +257,7 @@ export default function AdminOrdersPage() {
         {[
           { id: 'ALL', label: 'All Orders' },
           { id: 'PENDING', label: 'Pending Processing' },
-          { id: 'HYPERLOCAL_UNASSIGNED', label: 'Requires Assignment' },
+          ...(hyperlocalEnabled ? [{ id: 'HYPERLOCAL_UNASSIGNED', label: 'Requires Assignment' }] : []),
           { id: 'COMPLETED', label: 'Completed' },
         ].map(tab => (
           <button
@@ -475,7 +490,7 @@ export default function AdminOrdersPage() {
       </div>
 
       {/* Floating Bulk Action Bar */}
-      {selectedOrderIds.size > 0 && (
+      {hyperlocalEnabled && selectedOrderIds.size > 0 && (
         <div className="fixed bottom-6 left-1/2 -translate-x-1/2 bg-white dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 rounded-2xl shadow-2xl px-6 py-4 flex items-center gap-6 z-40 animate-in slide-in-from-bottom-10 fade-in duration-300 border border-border">
           <div className="font-bold text-sm flex items-center gap-2">
             <span className="bg-muted px-2 py-1 rounded-md">{selectedOrderIds.size}</span>

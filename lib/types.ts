@@ -1060,15 +1060,21 @@ export interface CourierDispatchRequestDTO {
   generateLabel?: boolean
 }
 
-// --- Admin Returns ---
+// --- Admin & Customer Returns ---
 export type ReturnRequestStatus =
   | 'REQUESTED'
   | 'PENDING'
   | 'APPROVED'
-  | 'REJECTED'
+  | 'PICKED'
   | 'PICKED_UP'
   | 'RECEIVED'
   | 'REFUNDED'
+  | 'REJECTED'
+
+export interface CreateReturnRequestDTO {
+  orderItemId: string
+  reason: string
+}
 
 export interface ReturnRequestResponseDTO {
   id: string
@@ -1084,9 +1090,14 @@ export interface ReturnRequestResponseDTO {
   customerPhone?: string | null
   reason?: string | null
   comments?: string | null
+  adminNote?: string | null
   status: ReturnRequestStatus | string
   refundAmount?: number | null
   refundId?: string | null
+  returnShiprocketOrderId?: number | string | null
+  returnShiprocketShipmentId?: number | string | null
+  returnAwbCode?: string | null
+  requestedAt?: string
   createdAt?: string
   updatedAt?: string
 }

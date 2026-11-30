@@ -18,17 +18,18 @@ import {
   FaMapLocationDot,
   FaUser,
   FaTruckFast,
+  FaBolt,
 } from 'react-icons/fa6'
 import { useStore } from '@/components/store-provider'
 import { useAuth } from '@/lib/auth-context'
 import { apiClient, formatINR } from '@/lib/apiClient'
-import type { AddressResponseDTO, StoreSettingResponseDTO } from '@/lib/types'
+import type { AddressResponseDTO, DeliveryOptionsResponseDTO, DeliveryType } from '@/lib/types'
 import { buildCombinedAddressLine, type StoredAddressProfile } from '@/lib/invoiceCalculator'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog'
 
 export default function CheckoutPage() {
   const router = useRouter()
-  const { cart, showToast } = useStore()
+  const { cart, showToast, storeSettings, hyperlocalEnabled } = useStore()
   const { isAuthenticated, user, loading: authLoading } = useAuth()
 
   const [addresses, setAddresses] = useState<AddressResponseDTO[]>([])
@@ -71,7 +72,8 @@ export default function CheckoutPage() {
   const [checkingPincode, setCheckingPincode] = useState(false)
   const [placingOrder, setPlacingOrder] = useState(false)
   const [creatingAddress, setCreatingAddress] = useState(false)
-  const [storeSettings, setStoreSettings] = useState<StoreSettingResponseDTO | null>(null)
+  const [deliveryType, setDeliveryType] = useState<DeliveryType>('STANDARD')
+  const [deliveryOptions, setDeliveryOptions] = useState<DeliveryOptionsResponseDTO | null>(null)
   const [deliveryCharge, setDeliveryCharge] = useState<number>(0)
   const [deliveryDaysLabel, setDeliveryDaysLabel] = useState<string>('3–5 Business Days')
 
@@ -155,49 +157,64 @@ export default function CheckoutPage() {
     cart?.items.reduce((acc, item) => acc + (item.subtotal || item.currentPrice * item.qty), 0) ||
     0
 
-  // Fetch Store Settings once to compute standard courier delivery charge & ETA fallback
-  useEffect(() => {
-    apiClient
-      .getPublicStoreSettings()
-      .then((res) => {
-        if (res.data?.data) {
-          setStoreSettings(res.data.data)
-        }
-      })
-      .catch(() => {})
-  }, [])
-
-  // Compute standard courier delivery fee whenever settings, address, or subtotal changes
+  // Compute delivery fee & selectable delivery options from settings + /delivery-options
   useEffect(() => {
     const threshold = Number(storeSettings?.freeDeliveryThreshold ?? 0)
     const fallbackStdCharge = Number(storeSettings?.standardDeliveryCharge ?? 0)
-    const computedFallback = threshold > 0 && subtotal >= threshold ? 0 : fallbackStdCharge
+    const computedStdFallback = threshold > 0 && subtotal >= threshold ? 0 : fallbackStdCharge
     const stdDays = Number(storeSettings?.standardEstimatedDays ?? 5)
     setDeliveryDaysLabel(stdDays > 2 ? `${Math.max(1, stdDays - 2)}–${stdDays} Business Days` : '3–5 Business Days')
-    setDeliveryCharge(computedFallback)
 
-    if (!isAuthenticated || !selectedAddressId) return
+    if (!hyperlocalEnabled) {
+      setDeliveryType('STANDARD')
+      setDeliveryCharge(computedStdFallback)
+    }
+
+    if (!isAuthenticated || !selectedAddressId) {
+      setDeliveryOptions(null)
+      setDeliveryCharge(computedStdFallback)
+      return
+    }
 
     let cancelled = false
     apiClient
       .getUserDeliveryOptions(selectedAddressId, subtotal > 0 ? subtotal : undefined)
       .then((res) => {
         if (cancelled) return
-        const standardOpt = res.data?.data?.options?.find((o) => o.type === 'STANDARD')
-        if (standardOpt && typeof standardOpt.deliveryCharge === 'number') {
-          setDeliveryCharge(standardOpt.deliveryCharge)
-          if (standardOpt.estimatedDays && standardOpt.estimatedDays > 0) {
-            const maxD = Math.max(3, standardOpt.estimatedDays)
-            setDeliveryDaysLabel(`${Math.max(1, maxD - 2)}–${maxD} Business Days`)
-          }
+        const data = res.data?.data
+        setDeliveryOptions(data || null)
+
+        const hyperOpt = data?.options?.find((o) => o.type === 'HYPERLOCAL')
+        const stdOpt = data?.options?.find((o) => o.type === 'STANDARD')
+
+        if (hyperlocalEnabled && data?.recommendedType === 'HYPERLOCAL' && hyperOpt?.available) {
+          setDeliveryType('HYPERLOCAL')
+          setDeliveryCharge(hyperOpt.deliveryCharge)
+        } else if (hyperlocalEnabled && deliveryType === 'HYPERLOCAL' && hyperOpt?.available) {
+          setDeliveryCharge(hyperOpt.deliveryCharge)
+        } else {
+          setDeliveryType('STANDARD')
+          setDeliveryCharge(
+            stdOpt && typeof stdOpt.deliveryCharge === 'number' ? stdOpt.deliveryCharge : computedStdFallback
+          )
+        }
+
+        if (stdOpt?.estimatedDays && stdOpt.estimatedDays > 0) {
+          const maxD = Math.max(3, stdOpt.estimatedDays)
+          setDeliveryDaysLabel(`${Math.max(1, maxD - 2)}–${maxD} Business Days`)
         }
       })
-      .catch(() => {})
+      .catch(() => {
+        if (!cancelled) {
+          setDeliveryOptions(null)
+          setDeliveryCharge(computedStdFallback)
+        }
+      })
 
     return () => {
       cancelled = true
     }
-  }, [isAuthenticated, selectedAddressId, subtotal, storeSettings])
+  }, [isAuthenticated, selectedAddressId, subtotal, storeSettings, hyperlocalEnabled])
 
   const grandTotal = subtotal + deliveryCharge
 
@@ -433,6 +450,7 @@ export default function CheckoutPage() {
       const res = await apiClient.placeOrder({
         addressId: selectedAddressId,
         paymentMethod: 'ONLINE',
+        ...(hyperlocalEnabled ? { deliveryType } : {}),
         returnUrl: `${window.location.origin}/payment/callback`,
       })
       const order = res.data.data
@@ -887,25 +905,84 @@ export default function CheckoutPage() {
                   className="overflow-hidden"
                 >
                   <div className="px-6 pb-6 pt-2">
-                    {/* Standard Courier Delivery Banner (No Hyperlocal/Standard Selector) */}
-                    <div className="mb-5 rounded-2xl border border-blue-200/80 dark:border-zinc-700 bg-blue-50/70 dark:bg-zinc-800/70 p-4 flex items-center justify-between gap-3">
-                      <div className="flex items-center gap-3 min-w-0">
-                        <div className="grid size-10 shrink-0 place-items-center rounded-xl bg-blue-600/10 text-blue-600 dark:bg-zinc-900 dark:text-zinc-100">
-                          <FaTruckFast size={18} />
-                        </div>
-                        <div className="min-w-0">
-                          <p className="text-sm font-bold text-foreground">
-                            Standard Courier Delivery ({deliveryDaysLabel}) —{' '}
-                            <span className={deliveryCharge === 0 ? 'text-emerald-600 dark:text-emerald-400' : ''}>
-                              {deliveryCharge === 0 ? 'Free' : formatINR(deliveryCharge)}
-                            </span>
-                          </p>
-                          <p className="text-xs text-muted-foreground font-medium mt-0.5">
-                            Insured pan-India shipping via verified courier partners
-                          </p>
+                    {/* Feature-flag gated Delivery Selector vs Standard Banner */}
+                    {hyperlocalEnabled && deliveryOptions?.options?.length ? (
+                      <div className="mb-5 space-y-2.5">
+                        <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                          Select Delivery Speed
+                        </p>
+                        <div className="grid gap-3 sm:grid-cols-2">
+                          {deliveryOptions.options.map((opt) => {
+                            const selected = deliveryType === opt.type
+                            const isHyperlocal = opt.type === 'HYPERLOCAL'
+                            return (
+                              <label
+                                key={opt.type}
+                                className={`flex flex-col justify-between gap-2 rounded-2xl border-2 p-4 transition-all ${
+                                  !opt.available
+                                    ? 'opacity-50 cursor-not-allowed border-border bg-muted/20'
+                                    : selected
+                                      ? 'border-primary bg-primary/5 cursor-pointer shadow-xs'
+                                      : 'border-border bg-background hover:border-primary/40 cursor-pointer'
+                                }`}
+                              >
+                                <input
+                                  type="radio"
+                                  name="deliveryType"
+                                  value={opt.type}
+                                  disabled={!opt.available}
+                                  checked={selected}
+                                  onChange={() => {
+                                    setDeliveryType(opt.type)
+                                    setDeliveryCharge(opt.deliveryCharge)
+                                  }}
+                                  className="sr-only"
+                                />
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="inline-flex items-center gap-1.5 text-sm font-bold text-foreground">
+                                    {isHyperlocal ? (
+                                      <FaBolt size={13} className="text-orange-500" />
+                                    ) : (
+                                      <FaTruckFast size={13} className="text-blue-600" />
+                                    )}
+                                    {opt.label}
+                                  </span>
+                                  <span className="text-xs font-black text-emerald-600 dark:text-emerald-400">
+                                    {opt.available
+                                      ? opt.deliveryCharge === 0
+                                        ? 'Free'
+                                        : formatINR(opt.deliveryCharge)
+                                      : 'Unavailable'}
+                                  </span>
+                                </div>
+                                <p className="text-xs text-muted-foreground font-medium">
+                                  {opt.available ? opt.description : opt.unavailableReason || 'Not serviceable'}
+                                </p>
+                              </label>
+                            )
+                          })}
                         </div>
                       </div>
-                    </div>
+                    ) : (
+                      <div className="mb-5 rounded-2xl border border-blue-200/80 dark:border-zinc-700 bg-blue-50/70 dark:bg-zinc-800/70 p-4 flex items-center justify-between gap-3">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="grid size-10 shrink-0 place-items-center rounded-xl bg-blue-600/10 text-blue-600 dark:bg-zinc-900 dark:text-zinc-100">
+                            <FaTruckFast size={18} />
+                          </div>
+                          <div className="min-w-0">
+                            <p className="text-sm font-bold text-foreground">
+                              Standard Courier Delivery ({deliveryDaysLabel}) —{' '}
+                              <span className={deliveryCharge === 0 ? 'text-emerald-600 dark:text-emerald-400' : ''}>
+                                {deliveryCharge === 0 ? 'Free' : formatINR(deliveryCharge)}
+                              </span>
+                            </p>
+                            <p className="text-xs text-muted-foreground font-medium mt-0.5">
+                              Insured pan-India shipping via verified courier partners
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+                    )}
 
                     <div className="grid gap-4">
                       {[
@@ -1013,7 +1090,11 @@ export default function CheckoutPage() {
                 <span>{formatINR(subtotal)}</span>
               </div>
               <div className="flex justify-between items-center text-muted-foreground font-semibold">
-                <span>Standard Courier Delivery ({deliveryDaysLabel})</span>
+                <span>
+                  {hyperlocalEnabled && deliveryType === 'HYPERLOCAL'
+                    ? 'Express Hyperlocal Delivery'
+                    : `Standard Courier Delivery (${deliveryDaysLabel})`}
+                </span>
                 {deliveryCharge === 0 ? (
                   <span className="text-emerald-600 dark:text-emerald-400 font-bold bg-emerald-500/10 px-2 py-0.5 rounded-md">
                     Free

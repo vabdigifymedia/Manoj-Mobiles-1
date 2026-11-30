@@ -36,6 +36,7 @@ export default function AccountLayout({ children }: { children: React.ReactNode 
 
   const subpageTitles: Record<string, string> = {
     '/account/orders': 'My Orders',
+    '/account/returns': 'My Returns',
     '/account/wishlist': 'Wishlist',
     '/account/addresses': 'Addresses',
     '/account/profile': 'Profile Settings',
@@ -47,6 +48,7 @@ export default function AccountLayout({ children }: { children: React.ReactNode 
   const navTabs = [
     { href: '/account', label: 'Overview' },
     { href: '/account/orders', label: 'My Orders' },
+    { href: '/account/returns', label: 'My Returns' },
     { href: '/account/wishlist', label: 'Wishlist' },
     { href: '/account/addresses', label: 'Addresses' },
     { href: '/account/profile', label: 'Profile' },

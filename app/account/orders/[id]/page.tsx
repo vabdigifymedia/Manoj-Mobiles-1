@@ -18,12 +18,24 @@ import {
 } from 'react-icons/fa6'
 import { ClipboardCheck, Package, Ship, Bike, Home, CheckCircle2 } from 'lucide-react'
 import { apiClient, formatINR } from '@/lib/apiClient'
-import type { OrderResponseDTO, TrackingEventDTO } from '@/lib/types'
+import type {
+  OrderItemResponseDTO,
+  OrderResponseDTO,
+  ReturnRequestResponseDTO,
+  TrackingEventDTO,
+} from '@/lib/types'
 import { downloadInvoicePdf } from '@/lib/invoicePdf'
 import { HyperlocalTracker } from '@/components/order/HyperlocalTracker'
 import { StandardTracker } from '@/components/order/StandardTracker'
 import TrackingTimeline from '@/components/ui/order-history'
 import { CancelOrderModal } from '@/components/orders/cancel-order-modal'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
 import { useStore } from '@/components/store-provider'
 import { PENDING_PAYMENT_ORDER_KEY } from '@/components/payment/payment-status-verifier'
 import {
@@ -37,25 +49,53 @@ import {
 export default function OrderDetailsPage() {
   const { id } = useParams() as { id: string }
   const router = useRouter()
-  const { showToast } = useStore()
+  const { showToast, hyperlocalEnabled } = useStore()
   const [order, setOrder] = useState<OrderResponseDTO | null>(null)
   const [loading, setLoading] = useState(true)
   const [downloadingInvoice, setDownloadingInvoice] = useState(false)
   const [payingNow, setPayingNow] = useState(false)
   const [showCancelModal, setShowCancelModal] = useState(false)
   const [copiedField, setCopiedField] = useState<string | null>(null)
+  const [returnsByOrderItemId, setReturnsByOrderItemId] = useState<
+    Record<string, ReturnRequestResponseDTO>
+  >({})
+  const [returnTargetItem, setReturnTargetItem] = useState<OrderItemResponseDTO | null>(null)
+  const [returnReason, setReturnReason] = useState('')
+  const [submittingReturn, setSubmittingReturn] = useState(false)
+  const [returnError, setReturnError] = useState<string | null>(null)
+
+  const fetchUserReturns = useCallback(async () => {
+    try {
+      const res = await apiClient.getUserReturns(0, 100)
+      const raw = res.data?.data as any
+      const list: ReturnRequestResponseDTO[] = Array.isArray(raw) ? raw : raw?.content || []
+      const map: Record<string, ReturnRequestResponseDTO> = {}
+      for (const r of list) {
+        if (r.orderItemId) {
+          map[r.orderItemId] = r
+        }
+      }
+      setReturnsByOrderItemId(map)
+    } catch {
+      // Optional silently
+    }
+  }, [])
 
   const fetchOrder = useCallback(async () => {
     if (!id) return
     try {
       const res = await apiClient.getOrderById(id)
-      setOrder(res.data.data)
+      const loaded = res.data.data
+      setOrder(loaded)
+      if (loaded?.orderStatus === 'DELIVERED') {
+        fetchUserReturns()
+      }
     } catch (err) {
       console.error(err)
     } finally {
       setLoading(false)
     }
-  }, [id])
+  }, [id, fetchUserReturns])
 
   useEffect(() => {
     fetchOrder()
@@ -108,6 +148,51 @@ export default function OrderDetailsPage() {
     navigator.clipboard?.writeText(val).catch(() => {})
     setCopiedField(key)
     setTimeout(() => setCopiedField(null), 1800)
+  }
+
+  const openReturnModal = (item: OrderItemResponseDTO) => {
+    setReturnTargetItem(item)
+    setReturnReason('')
+    setReturnError(null)
+  }
+
+  const handleSubmitReturn = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!returnTargetItem) return
+    const trimmed = returnReason.trim()
+    if (trimmed.length < 5) {
+      setReturnError('Please specify a clear return reason (at least 5 characters).')
+      return
+    }
+    setSubmittingReturn(true)
+    setReturnError(null)
+    try {
+      const res = await apiClient.createUserReturn({
+        orderItemId: returnTargetItem.id,
+        reason: trimmed,
+      })
+      const created = res.data?.data
+      if (created) {
+        setReturnsByOrderItemId((prev) => ({
+          ...prev,
+          [created.orderItemId || returnTargetItem.id]: created,
+        }))
+      } else {
+        await fetchUserReturns()
+      }
+      setReturnTargetItem(null)
+      setReturnReason('')
+      showToast({
+        message: 'Return request submitted successfully! Track it under My Returns.',
+        type: 'success',
+      })
+    } catch (err: any) {
+      setReturnError(
+        err?.response?.data?.message || 'Unable to submit return request right now.'
+      )
+    } finally {
+      setSubmittingReturn(false)
+    }
   }
 
   const handleTrackingEvent = useCallback((event: TrackingEventDTO) => {
@@ -201,7 +286,8 @@ export default function OrderDetailsPage() {
             </button>
           )}
 
-          {order.deliveryType === 'HYPERLOCAL' &&
+          {hyperlocalEnabled &&
+            order.deliveryType === 'HYPERLOCAL' &&
             order.orderStatus !== 'CANCELLED' &&
             !paymentFailed &&
             !pendingPayment && (
@@ -349,7 +435,7 @@ export default function OrderDetailsPage() {
 
       {/* Dynamic Tracker (only once payment is confirmed & order active) */}
       {order.orderStatus !== 'CANCELLED' && !paymentFailed && !pendingPayment && (
-        order.deliveryType === 'HYPERLOCAL' ? (
+        hyperlocalEnabled && order.deliveryType === 'HYPERLOCAL' ? (
           <HyperlocalTracker order={order} mode="user" onStatusChange={handleTrackingEvent} />
         ) : (
           <StandardTracker order={order} mode="user" />
@@ -409,7 +495,11 @@ export default function OrderDetailsPage() {
               <h3 className="text-lg font-black tracking-tight">Items in Order</h3>
             </div>
             <div className="divide-y divide-border">
-              {order.orderItems.map((item) => (
+              {order.orderItems.map((item) => {
+                const existingReturn = returnsByOrderItemId[item.id]
+                const isDelivered = order.orderStatus === 'DELIVERED'
+
+                return (
                 <div key={item.id} className="p-6 flex flex-col sm:flex-row gap-6">
                   <div className="size-24 bg-slate-50 dark:bg-zinc-950/50 rounded-2xl flex items-center justify-center p-3 shrink-0">
                     {item.primaryImageUrl ? (
@@ -418,18 +508,51 @@ export default function OrderDetailsPage() {
                       <div className="text-slate-300">No Image</div>
                     )}
                   </div>
-                  <div className="flex-1 flex flex-col justify-between">
+                  <div className="flex-1 flex flex-col justify-between gap-3">
                     <div>
-                      <h4 className="font-bold text-base">{item.productName}</h4>
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <h4 className="font-bold text-base">{item.productName}</h4>
+                        {item.sku && (
+                          <span className="font-mono text-[11px] font-bold px-2 py-0.5 rounded-md bg-muted text-muted-foreground">
+                            SKU: {item.sku}
+                          </span>
+                        )}
+                      </div>
                       <p className="text-sm text-muted-foreground mt-1">Variant: {item.variantName}</p>
                     </div>
-                    <div className="flex items-center justify-between mt-4 sm:mt-0">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
                       <div className="text-sm font-semibold text-muted-foreground">Qty: {item.qty}</div>
-                      <div className="font-black text-lg">{formatINR(item.price)}</div>
+                      <div className="flex flex-wrap items-center gap-3">
+                        {isDelivered && (
+                          existingReturn ? (
+                            <Link
+                              href="/account/returns"
+                              className="inline-flex items-center gap-1.5 rounded-xl border border-blue-200 dark:border-zinc-700 bg-blue-50/80 dark:bg-zinc-800 px-3 py-1.5 text-xs font-bold text-blue-700 dark:text-blue-300 hover:opacity-90 transition-opacity"
+                            >
+                              <FaRotateLeft size={10} />
+                              <span>
+                                Return: {existingReturn.status}
+                                {existingReturn.returnAwbCode ? ` (${existingReturn.returnAwbCode})` : ''}
+                              </span>
+                            </Link>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => openReturnModal(item)}
+                              className="inline-flex items-center gap-1.5 rounded-xl border border-border bg-background hover:bg-muted px-3.5 py-1.5 text-xs font-bold text-foreground transition-colors"
+                            >
+                              <FaRotateLeft size={10} />
+                              <span>Return Item</span>
+                            </button>
+                          )
+                        )}
+                        <div className="font-black text-lg">{formatINR(item.price)}</div>
+                      </div>
                     </div>
                   </div>
                 </div>
-              ))}
+                )
+              })}
             </div>
           </div>
         </div>
@@ -564,6 +687,96 @@ export default function OrderDetailsPage() {
           })
         }}
       />
+
+      {/* Return Item Request Dialog */}
+      <Dialog
+        open={Boolean(returnTargetItem)}
+        onOpenChange={(open) => {
+          if (!open) setReturnTargetItem(null)
+        }}
+      >
+        <DialogContent className="sm:max-w-md p-6 rounded-3xl">
+          <DialogHeader>
+            <DialogTitle className="text-xl font-black text-foreground flex items-center gap-2">
+              <FaRotateLeft className="text-blue-600 dark:text-blue-400" />
+              Request Item Return
+            </DialogTitle>
+            <DialogDescription className="text-xs sm:text-sm text-muted-foreground">
+              {returnTargetItem?.productName} ({returnTargetItem?.variantName}) —{' '}
+              {returnTargetItem ? formatINR(returnTargetItem.subtotal || returnTargetItem.price) : ''}
+            </DialogDescription>
+          </DialogHeader>
+
+          <form onSubmit={handleSubmitReturn} className="space-y-4 pt-1">
+            {returnError && (
+              <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2.5 text-xs font-bold text-rose-700 dark:text-rose-400">
+                {returnError}
+              </div>
+            )}
+
+            <div className="space-y-2">
+              <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                Quick Reason
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  'Defective or not working',
+                  'Damaged on arrival',
+                  'Wrong item delivered',
+                  'Missing accessories',
+                  'Changed my mind',
+                ].map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => setReturnReason(preset)}
+                    className={`rounded-full px-3 py-1 text-xs font-bold border transition-colors ${
+                      returnReason === preset
+                        ? 'bg-blue-600 text-white border-blue-600 dark:bg-white dark:text-zinc-950 dark:border-white'
+                        : 'bg-muted/40 border-border text-muted-foreground hover:text-foreground'
+                    }`}
+                  >
+                    {preset}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="block text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                Return Reason Details
+              </label>
+              <textarea
+                rows={3}
+                required
+                value={returnReason}
+                onChange={(e) => setReturnReason(e.target.value)}
+                placeholder="Describe the issue with the product or packaging..."
+                className="w-full rounded-xl border border-border bg-background px-3.5 py-2.5 text-sm font-medium outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 resize-none"
+              />
+            </div>
+
+            <div className="flex items-center justify-end gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => setReturnTargetItem(null)}
+                disabled={submittingReturn}
+                className="rounded-xl border border-border bg-background hover:bg-muted px-4 py-2.5 text-xs font-bold transition-colors"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={submittingReturn}
+                className="inline-flex items-center gap-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white dark:bg-white dark:text-zinc-950 px-5 py-2.5 text-xs font-bold transition-colors disabled:opacity-50"
+              >
+                {submittingReturn ? <FaSpinner size={11} className="animate-spin" /> : <FaRotateLeft size={11} />}
+                {submittingReturn ? 'Submitting...' : 'Submit Return Request'}
+              </button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

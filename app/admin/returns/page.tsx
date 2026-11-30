@@ -3,7 +3,7 @@
 import { useState, useEffect, useCallback } from 'react'
 import Link from 'next/link'
 import { apiClient, formatINR } from '@/lib/apiClient'
-import type { ReturnRequestResponseDTO, ReturnRequestStatus } from '@/lib/types'
+import type { ReturnRequestResponseDTO } from '@/lib/types'
 import {
   Dialog,
   DialogContent,
@@ -14,6 +14,7 @@ import {
 import {
   FaArrowRotateLeft,
   FaArrowUpRightFromSquare,
+  FaCheck,
   FaChevronLeft,
   FaChevronRight,
   FaCircleCheck,
@@ -23,26 +24,63 @@ import {
   FaPhone,
   FaRotate,
   FaTriangleExclamation,
+  FaTruckFast,
   FaUser,
+  FaXmark,
 } from 'react-icons/fa6'
 
-const RETURN_STATUS_OPTIONS: ReturnRequestStatus[] = [
+const RETURN_STATUS_OPTIONS = [
   'REQUESTED',
   'APPROVED',
-  'PICKED_UP',
-  'RECEIVED',
+  'PICKED',
   'REFUNDED',
   'REJECTED',
-]
+] as const
 
 const STATUS_BADGE_MAP: Record<string, string> = {
   REQUESTED: 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30',
   PENDING: 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30',
   APPROVED: 'bg-blue-500/15 text-blue-700 dark:text-blue-300 border border-blue-500/30',
+  PICKED: 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-500/30',
   PICKED_UP: 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-500/30',
   RECEIVED: 'bg-cyan-500/15 text-cyan-700 dark:text-cyan-300 border border-cyan-500/30',
   REFUNDED: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30',
   REJECTED: 'bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-500/30',
+}
+
+function getTransitionWarning(targetStatus: string, item?: ReturnRequestResponseDTO | null) {
+  const upper = targetStatus.toUpperCase()
+  if (upper === 'APPROVED') {
+    return {
+      title: 'Approve Return & Book Reverse Pickup',
+      text: 'Approving notifies the customer via SMS/WhatsApp and automatically creates a Shiprocket reverse pickup shipment when eligible.',
+      tone: 'border-blue-500/30 bg-blue-500/10 text-blue-800 dark:text-blue-300',
+    }
+  }
+  if (upper === 'PICKED') {
+    return {
+      title: 'Mark Item Picked Up',
+      text: 'Moves this return into PICKED stage after courier pickup so quality check & refund can be completed.',
+      tone: 'border-indigo-500/30 bg-indigo-500/10 text-indigo-800 dark:text-indigo-300',
+    }
+  }
+  if (upper === 'REFUNDED') {
+    return {
+      title: 'Automatic Inventory Restock & Pine Labs Refund',
+      text: `Marking this return as REFUNDED will restock ${item?.qty ?? 1} unit(s) back into inventory and trigger a Pine Labs refund${
+        item?.refundAmount != null ? ` of ${formatINR(item.refundAmount)}` : ''
+      }.`,
+      tone: 'border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-300',
+    }
+  }
+  if (upper === 'REJECTED') {
+    return {
+      title: 'Reject Return Request',
+      text: 'Rejecting closes this return request. Enter a clear note so the customer sees why it was declined.',
+      tone: 'border-rose-500/30 bg-rose-500/10 text-rose-800 dark:text-rose-300',
+    }
+  }
+  return null
 }
 
 export default function AdminReturnsPage() {
@@ -93,10 +131,10 @@ export default function AdminReturnsPage() {
     fetchReturns()
   }, [fetchReturns])
 
-  const openStatusModal = (item: ReturnRequestResponseDTO) => {
+  const openStatusModal = (item: ReturnRequestResponseDTO, targetStatus?: string) => {
     setSelectedReturn(item)
-    setNextStatus(item.status || 'APPROVED')
-    setRemarks('')
+    setNextStatus(targetStatus || item.status || 'APPROVED')
+    setRemarks(item.adminNote || '')
     setModalError(null)
   }
 
@@ -128,8 +166,10 @@ export default function AdminReturnsPage() {
         type: 'success',
         text:
           nextStatus === 'REFUNDED'
-            ? `Return updated to REFUNDED${updated?.refundId ? ` (Refund ID: ${updated.refundId})` : ''}. Inventory restocked and refund initiated.`
-            : `Return status updated to ${nextStatus.replace(/_/g, ' ')}.`,
+            ? `Return marked REFUNDED${updated?.refundId ? ` (Refund ID: ${updated.refundId})` : ''}. Inventory restocked and Pine Labs refund initiated.`
+            : nextStatus === 'APPROVED'
+              ? `Return approved${updated?.returnAwbCode ? ` — Shiprocket Reverse AWB: ${updated.returnAwbCode}` : ''}.`
+              : `Return status updated to ${nextStatus.replace(/_/g, ' ')}.`,
       })
       setSelectedReturn(null)
     } catch (err: any) {
@@ -154,10 +194,15 @@ export default function AdminReturnsPage() {
       item.variantName,
       item.sku,
       item.refundId,
+      item.returnAwbCode,
+      item.returnShiprocketOrderId,
+      item.returnShiprocketShipmentId,
     ]
       .filter(Boolean)
       .some((v) => String(v).toLowerCase().includes(q))
   })
+
+  const modalWarning = getTransitionWarning(nextStatus, selectedReturn)
 
   return (
     <div className="space-y-6 animate-in fade-in duration-300">
@@ -165,10 +210,10 @@ export default function AdminReturnsPage() {
         <div>
           <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-foreground flex items-center gap-2.5">
             <FaArrowRotateLeft className="text-blue-600 dark:text-blue-400" />
-            <span>Returns &amp; Refunds</span>
+            <span>Returns &amp; Reverse Pickups</span>
           </h1>
           <p className="text-sm text-muted-foreground mt-1">
-            Review customer return requests, inspect SKUs, and trigger Pine Labs return refunds.
+            Progress returns from Request to Reverse Pickup, Quality Check, and Pine Labs Refund.
           </p>
         </div>
 
@@ -219,7 +264,7 @@ export default function AdminReturnsPage() {
                     : 'bg-muted/60 text-muted-foreground hover:text-foreground hover:bg-muted'
                 }`}
               >
-                {status.replace(/_/g, ' ')}
+                {status}
               </button>
             )
           })}
@@ -234,7 +279,7 @@ export default function AdminReturnsPage() {
             type="text"
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
-            placeholder="Search order #, customer, phone, email, SKU, or refund ID..."
+            placeholder="Search order #, customer, phone, email, SKU, return AWB, refund ID..."
             className="w-full pl-9 pr-4 py-2.5 rounded-xl border border-border bg-background text-xs sm:text-sm font-medium outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
           />
         </div>
@@ -262,17 +307,20 @@ export default function AdminReturnsPage() {
                   <th className="px-4 py-3.5">Order / Return</th>
                   <th className="px-4 py-3.5">Customer</th>
                   <th className="px-4 py-3.5">Product &amp; SKU</th>
-                  <th className="px-4 py-3.5">Qty</th>
+                  <th className="px-4 py-3.5">Reverse Pickup (Shiprocket)</th>
                   <th className="px-4 py-3.5">Refund</th>
                   <th className="px-4 py-3.5">Status</th>
-                  <th className="px-4 py-3.5 text-right">Action</th>
+                  <th className="px-4 py-3.5 text-right">Progression</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border text-xs sm:text-sm">
                 {filteredReturns.map((ret) => {
+                  const statusUpper = String(ret.status || 'REQUESTED').toUpperCase()
                   const statusClass =
-                    STATUS_BADGE_MAP[ret.status?.toUpperCase()] ||
+                    STATUS_BADGE_MAP[statusUpper] ||
                     'bg-muted text-muted-foreground border border-border'
+                  const createdDate = ret.requestedAt || ret.createdAt
+
                   return (
                     <tr key={ret.id} className="hover:bg-muted/20 transition-colors align-top">
                       <td className="px-4 py-3.5 whitespace-nowrap">
@@ -292,9 +340,9 @@ export default function AdminReturnsPage() {
                         <div className="text-[11px] text-muted-foreground font-mono mt-0.5">
                           Ret: {ret.id.slice(0, 10)}...
                         </div>
-                        {ret.createdAt && (
+                        {createdDate && (
                           <div className="text-[11px] text-muted-foreground mt-0.5">
-                            {new Date(ret.createdAt).toLocaleDateString('en-IN', {
+                            {new Date(createdDate).toLocaleDateString('en-IN', {
                               day: '2-digit',
                               month: 'short',
                               year: 'numeric',
@@ -303,7 +351,7 @@ export default function AdminReturnsPage() {
                         )}
                       </td>
 
-                      <td className="px-4 py-3.5 max-w-[220px]">
+                      <td className="px-4 py-3.5 max-w-[210px]">
                         <div className="flex items-center gap-1.5 font-bold text-foreground">
                           <FaUser size={10} className="text-blue-600 shrink-0" />
                           <span className="truncate">{ret.customerName || 'Not Available'}</span>
@@ -324,27 +372,60 @@ export default function AdminReturnsPage() {
                         )}
                       </td>
 
-                      <td className="px-4 py-3.5 max-w-[230px]">
+                      <td className="px-4 py-3.5 max-w-[220px]">
                         <div className="font-bold text-foreground line-clamp-2">
                           {ret.productName || 'Order Item'}
                         </div>
-                        {ret.variantName && (
-                          <div className="text-[11px] text-muted-foreground mt-0.5">
-                            {ret.variantName}
-                          </div>
-                        )}
+                        <div className="text-[11px] text-muted-foreground mt-0.5">
+                          {ret.variantName ? `${ret.variantName} · ` : ''}Qty: {ret.qty ?? 1}
+                        </div>
                         <div className="mt-1 inline-block font-mono text-[10px] font-bold px-2 py-0.5 rounded bg-muted text-foreground">
                           SKU: {ret.sku || 'Not Available'}
                         </div>
                         {ret.reason && (
-                          <div className="text-[11px] text-muted-foreground mt-1 line-clamp-2">
+                          <div className="text-[11px] text-muted-foreground mt-1 line-clamp-2" title={ret.reason}>
                             Reason: {ret.reason}
                           </div>
                         )}
                       </td>
 
-                      <td className="px-4 py-3.5 font-bold text-foreground whitespace-nowrap">
-                        {ret.qty ?? 1}
+                      <td className="px-4 py-3.5 whitespace-nowrap">
+                        {ret.returnAwbCode || ret.returnShiprocketOrderId || ret.returnShiprocketShipmentId ? (
+                          <div className="space-y-1 text-[11px]">
+                            {ret.returnAwbCode && (
+                              <div className="flex items-center gap-1.5 font-mono font-bold text-foreground">
+                                <FaTruckFast size={10} className="text-blue-600 shrink-0" />
+                                <span>AWB: {ret.returnAwbCode}</span>
+                                <button
+                                  type="button"
+                                  onClick={() => handleCopy(`rawb_${ret.id}`, ret.returnAwbCode!)}
+                                  className="text-muted-foreground hover:text-foreground"
+                                  title="Copy Return AWB"
+                                >
+                                  {copiedId === `rawb_${ret.id}` ? (
+                                    <FaCircleCheck size={10} className="text-emerald-600" />
+                                  ) : (
+                                    <FaCopy size={10} />
+                                  )}
+                                </button>
+                              </div>
+                            )}
+                            {ret.returnShiprocketOrderId && (
+                              <div className="font-mono text-muted-foreground">
+                                SR Order: {ret.returnShiprocketOrderId}
+                              </div>
+                            )}
+                            {ret.returnShiprocketShipmentId && (
+                              <div className="font-mono text-muted-foreground">
+                                SR Ship: {ret.returnShiprocketShipmentId}
+                              </div>
+                            )}
+                          </div>
+                        ) : (
+                          <span className="text-[11px] text-muted-foreground font-medium">
+                            Not booked yet
+                          </span>
+                        )}
                       </td>
 
                       <td className="px-4 py-3.5 whitespace-nowrap">
@@ -353,7 +434,7 @@ export default function AdminReturnsPage() {
                         </div>
                         {ret.refundId && (
                           <div className="flex items-center gap-1 text-[11px] font-mono text-muted-foreground mt-1">
-                            <span className="truncate max-w-[115px]" title={ret.refundId}>
+                            <span className="truncate max-w-[110px]" title={ret.refundId}>
                               {ret.refundId}
                             </span>
                             <button
@@ -376,18 +457,59 @@ export default function AdminReturnsPage() {
                         <span
                           className={`inline-block px-2.5 py-1 rounded-full text-[11px] font-black uppercase tracking-wider ${statusClass}`}
                         >
-                          {ret.status?.replace(/_/g, ' ') || 'UNKNOWN'}
+                          {statusUpper.replace(/_/g, ' ')}
                         </span>
                       </td>
 
                       <td className="px-4 py-3.5 text-right whitespace-nowrap">
-                        <button
-                          type="button"
-                          onClick={() => openStatusModal(ret)}
-                          className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white dark:bg-white dark:hover:bg-zinc-200 dark:text-zinc-950 px-3 py-2 text-xs font-bold transition-colors"
-                        >
-                          Update Status
-                        </button>
+                        <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                          {(statusUpper === 'REQUESTED' || statusUpper === 'PENDING') && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => openStatusModal(ret, 'APPROVED')}
+                                className="inline-flex items-center gap-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white px-2.5 py-1.5 text-xs font-bold transition-colors"
+                              >
+                                <FaCheck size={10} /> Approve
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => openStatusModal(ret, 'REJECTED')}
+                                className="inline-flex items-center gap-1 rounded-lg border border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/20 text-rose-700 dark:text-rose-400 px-2.5 py-1.5 text-xs font-bold transition-colors"
+                              >
+                                <FaXmark size={10} /> Reject
+                              </button>
+                            </>
+                          )}
+
+                          {statusUpper === 'APPROVED' && (
+                            <button
+                              type="button"
+                              onClick={() => openStatusModal(ret, 'PICKED')}
+                              className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white px-2.5 py-1.5 text-xs font-bold transition-colors"
+                            >
+                              <FaTruckFast size={10} /> Mark Picked
+                            </button>
+                          )}
+
+                          {(statusUpper === 'PICKED' || statusUpper === 'PICKED_UP' || statusUpper === 'RECEIVED') && (
+                            <button
+                              type="button"
+                              onClick={() => openStatusModal(ret, 'REFUNDED')}
+                              className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white px-2.5 py-1.5 text-xs font-bold transition-colors"
+                            >
+                              <FaCircleCheck size={10} /> Mark Refunded
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={() => openStatusModal(ret)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-border bg-background hover:bg-muted text-foreground px-2.5 py-1.5 text-xs font-bold transition-colors"
+                          >
+                            Edit
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   )
@@ -453,7 +575,7 @@ export default function AdminReturnsPage() {
 
             <div>
               <label className="block text-xs font-bold text-muted-foreground uppercase tracking-wider mb-1.5">
-                New Return Status
+                Target Status
               </label>
               <select
                 value={nextStatus}
@@ -462,38 +584,28 @@ export default function AdminReturnsPage() {
               >
                 {RETURN_STATUS_OPTIONS.map((opt) => (
                   <option key={opt} value={opt}>
-                    {opt.replace(/_/g, ' ')}
+                    {opt}
                   </option>
                 ))}
               </select>
             </div>
 
-            {nextStatus === 'REFUNDED' && (
-              <div className="rounded-2xl border border-amber-500/40 bg-amber-500/10 p-3.5 text-xs space-y-1">
-                <p className="font-black text-amber-800 dark:text-amber-300">
-                  Automatic Inventory Restock &amp; Pine Labs Refund
-                </p>
-                <p className="text-foreground font-medium leading-relaxed">
-                  Marking this return as <strong>REFUNDED</strong> will restock{' '}
-                  <strong>{selectedReturn?.qty ?? 1}</strong> unit(s) back into inventory and trigger
-                  a Pine Labs refund
-                  {selectedReturn?.refundAmount != null
-                    ? ` of ${formatINR(selectedReturn.refundAmount)}`
-                    : ''}
-                  .
-                </p>
+            {modalWarning && (
+              <div className={`rounded-2xl border p-3.5 text-xs space-y-1 ${modalWarning.tone}`}>
+                <p className="font-black">{modalWarning.title}</p>
+                <p className="font-medium leading-relaxed">{modalWarning.text}</p>
               </div>
             )}
 
             <div>
               <label className="block text-xs font-bold text-muted-foreground uppercase tracking-wider mb-1.5">
-                Remarks / Reason (Optional)
+                Admin Note / Remarks (Optional)
               </label>
               <textarea
                 rows={3}
                 value={remarks}
                 onChange={(e) => setRemarks(e.target.value)}
-                placeholder="Quality check note, approval note, or rejection reason..."
+                placeholder="Reverse pickup note, quality check status, or rejection reason..."
                 className="w-full rounded-xl border border-border bg-background px-3.5 py-2.5 text-sm font-medium outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 resize-none"
               />
             </div>
@@ -512,7 +624,7 @@ export default function AdminReturnsPage() {
                 disabled={updating}
                 className="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white dark:bg-white dark:hover:bg-zinc-200 dark:text-zinc-950 text-xs font-bold transition-colors disabled:opacity-50"
               >
-                {updating ? 'Updating...' : 'Save Return Status'}
+                {updating ? 'Updating...' : `Confirm ${nextStatus}`}
               </button>
             </div>
           </form>

@@ -571,6 +571,21 @@ export const apiClient = {
   trackOrder: (orderId: string) =>
     axiosInstance.get<ApiResponse<import('./types').LocationResponseDTO>>(`/api/user/orders/${orderId}/track`),
 
+  // --- Returns (Customer) ---
+  createUserReturn: (dto: import('./types').CreateReturnRequestDTO) =>
+    axiosInstance.post<ApiResponse<import('./types').ReturnRequestResponseDTO>>('/api/user/returns', dto),
+
+  getUserReturns: (page = 0, size = 20) =>
+    axiosInstance.get<
+      ApiResponse<
+        PageResponse<import('./types').ReturnRequestResponseDTO> |
+        import('./types').ReturnRequestResponseDTO[]
+      >
+    >(`/api/user/returns?page=${page}&size=${size}`),
+
+  getUserReturnById: (returnId: string) =>
+    axiosInstance.get<ApiResponse<import('./types').ReturnRequestResponseDTO>>(`/api/user/returns/${returnId}`),
+
   // --- Delivery Agent APIs ---
   getAgentShipments: (page = 0, size = 20) =>
     axiosInstance.get<ApiResponse<PageResponse<import('./types').ShipmentResponseDTO>>>(`/api/agent/shipments?page=${page}&size=${size}`),

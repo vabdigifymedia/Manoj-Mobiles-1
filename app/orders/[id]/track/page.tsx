@@ -20,6 +20,7 @@ import {
 } from 'react-icons/fa6'
 import { GoogleMap, useJsApiLoader, Marker, Polyline } from '@react-google-maps/api'
 import { useAuth } from '@/lib/auth-context'
+import { useStore } from '@/components/store-provider'
 import { useOrderTracking, type LatLng } from '@/lib/useOrderTracking'
 import {
   decodeEncodedPolyline,
@@ -70,6 +71,7 @@ export default function OrderTrackPage({ params }: { params: Promise<{ id: strin
   const { resolvedTheme } = useTheme()
   const isDark = resolvedTheme === 'dark'
   const { isAuthenticated, loading: authLoading } = useAuth()
+  const { hyperlocalEnabled } = useStore()
 
   const [orderFallback, setOrderFallback] = useState<OrderResponseDTO | null>(null)
   const [roadRoute, setRoadRoute] = useState<LatLngPoint[]>([])
@@ -407,8 +409,8 @@ export default function OrderTrackPage({ params }: { params: Promise<{ id: strin
     )
   }
 
-  // If this order is Standard Courier, display the standard tracker
-  if (snapshot?.deliveryType === 'STANDARD') {
+  // If this order is Standard Courier (or hyperlocal is turned off globally), display the standard tracker
+  if (snapshot?.deliveryType === 'STANDARD' || (snapshot && !hyperlocalEnabled)) {
     const orderData: OrderResponseDTO = orderFallback || {
       id: snapshot.orderId,
       orderNumber: snapshot.orderNumber,
@@ -468,9 +470,11 @@ export default function OrderTrackPage({ params }: { params: Promise<{ id: strin
                 <span className="font-black text-sm sm:text-base text-foreground truncate">
                   Order #{snapshot?.orderNumber || orderId}
                 </span>
-                <span className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-black uppercase tracking-wider bg-orange-500/15 text-orange-600 dark:text-orange-400 shrink-0">
-                  <FaBolt size={9} /> Express Hyperlocal
-                </span>
+                {hyperlocalEnabled && snapshot?.deliveryType === 'HYPERLOCAL' && (
+                  <span className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-black uppercase tracking-wider bg-orange-500/15 text-orange-600 dark:text-orange-400 shrink-0">
+                    <FaBolt size={9} /> Express Hyperlocal
+                  </span>
+                )}
               </div>
               <p className="text-xs text-muted-foreground font-semibold truncate mt-0.5">
                 {isDelivered

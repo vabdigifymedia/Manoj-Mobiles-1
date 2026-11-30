@@ -190,7 +190,7 @@ export function ProductDetailClient({ product: initialProduct }: { product: Prod
   const [deliveryOptions, setDeliveryOptions] = useState<DeliveryOptionsResponseDTO | null>(null)
   const [deliveryError, setDeliveryError] = useState('')
 
-  const { addToCart, toggleCompare, isInCompare, cart } = useStore()
+  const { addToCart, toggleCompare, isInCompare, cart, hyperlocalEnabled } = useStore()
   const { isAuthenticated } = useAuth()
   const isCompared = isInCompare(selectedVariant.id)
   const router = useRouter()
@@ -564,7 +564,7 @@ export function ProductDetailClient({ product: initialProduct }: { product: Prod
                 )}
                 <div className="grid gap-2">
                   {deliveryOptions.options
-                    .filter((opt) => !(opt.type === 'HYPERLOCAL' && !opt.available))
+                    .filter((opt) => !(opt.type === 'HYPERLOCAL' && (!hyperlocalEnabled || !opt.available)))
                     .map((opt) => (
                     <div
                       key={opt.type}

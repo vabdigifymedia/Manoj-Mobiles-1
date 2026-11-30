@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react'
 import Cookies from 'js-cookie'
 import { FaFloppyDisk, FaStore, FaMessage, FaLocationDot, FaBullhorn, FaImage, FaBolt, FaFileInvoice } from 'react-icons/fa6'
 import { apiClient } from '@/lib/apiClient'
+import { useAdminSettings } from '@/lib/admin-settings-context'
 import type { StoreSettingResponseDTO, StoreSettingRequestDTO } from '@/lib/types'
 import type { InvoiceBusinessSettings } from '@/lib/invoiceCalculator'
 import { BannerImageUploader } from '@/components/admin/banner-image-uploader'
@@ -39,6 +40,7 @@ const DEFAULT_SETTINGS: StoreSettingResponseDTO = {
 }
 
 export default function AdminSettingsPage() {
+  const { refreshAdminSettings } = useAdminSettings()
   const [settings, setSettings] = useState<StoreSettingResponseDTO | null>(null)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -173,6 +175,7 @@ export default function AdminSettingsPage() {
           if (typeof window !== 'undefined') {
             window.dispatchEvent(new CustomEvent('store_settings_updated', { detail: finalNormalized }))
           }
+          await refreshAdminSettings()
         }
       } catch (apiErr) {
         console.warn('Backend API update notice: Saved to local single source of truth.', apiErr)
@@ -353,10 +356,12 @@ export default function AdminSettingsPage() {
               <label className="block text-xs font-bold text-muted-foreground uppercase tracking-wider mb-1.5">Free Delivery Threshold (₹)</label>
               <input type="number" value={settings.freeDeliveryThreshold ?? ''} onChange={e => update('freeDeliveryThreshold', Number(e.target.value))} className="w-full rounded-xl border border-border bg-background px-4 py-2.5 text-sm font-medium outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all" />
             </div>
-            <div>
-              <label className="block text-xs font-bold text-muted-foreground uppercase tracking-wider mb-1.5">Express Delivery Text</label>
-              <input value={settings.expressDeliveryText || ''} onChange={e => update('expressDeliveryText', e.target.value)} className="w-full rounded-xl border border-border bg-background px-4 py-2.5 text-sm font-medium outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all" />
-            </div>
+            {settings.hyperlocalEnabled === true && (
+              <div>
+                <label className="block text-xs font-bold text-muted-foreground uppercase tracking-wider mb-1.5">Express Delivery Text</label>
+                <input value={settings.expressDeliveryText || ''} onChange={e => update('expressDeliveryText', e.target.value)} className="w-full rounded-xl border border-border bg-background px-4 py-2.5 text-sm font-medium outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all" />
+              </div>
+            )}
           </div>
         </div>
 
@@ -366,13 +371,17 @@ export default function AdminSettingsPage() {
             <div className="space-y-1.5">
               {settings.hyperlocalEnabled === false && (
                 <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/15 border border-amber-500/30 px-3 py-1 text-[11px] font-black uppercase tracking-wider text-amber-700 dark:text-amber-400">
-                  Hyperlocal Paused (HYPERLOCAL_ENABLED=false)
+                  Hyperlocal Delivery: Inactive
                 </span>
               )}
               <div className="flex items-center gap-2 pt-0.5">
                 <FaBolt size={18} className="text-orange-500 shrink-0" />
                 <div>
-                  <h2 className="text-lg font-bold text-foreground">Hyperlocal &amp; Standard Delivery Controls</h2>
+                  <h2 className="text-lg font-bold text-foreground">
+                    {settings.hyperlocalEnabled === true
+                      ? 'Hyperlocal & Standard Delivery Controls'
+                      : 'Standard Courier Delivery Controls'}
+                  </h2>
                   <p className="text-xs text-muted-foreground font-medium">
                     {settings.hyperlocalEnabled === false
                       ? 'Hyperlocal delivery is currently paused (HYPERLOCAL_ENABLED=false); all orders use Standard Courier Delivery.'
@@ -395,7 +404,7 @@ export default function AdminSettingsPage() {
                       : 'text-emerald-600 dark:text-emerald-400'
                   }`}
                 >
-                  {settings.hyperlocalEnabled === false ? 'Paused' : 'Active'}
+                  {settings.hyperlocalEnabled === false ? 'Inactive' : 'Active'}
                 </span>
               </div>
               <Switch
@@ -408,51 +417,55 @@ export default function AdminSettingsPage() {
           </div>
 
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            <div>
-              <label className="block text-xs font-bold text-muted-foreground uppercase tracking-wider mb-1.5">
-                Hyperlocal Delivery Charge (₹)
-              </label>
-              <input
-                type="number"
-                min={0}
-                value={settings.hyperlocalDeliveryCharge ?? 49}
-                onChange={(e) => update('hyperlocalDeliveryCharge', Number(e.target.value))}
-                className="w-full rounded-xl border border-border bg-background px-4 py-2.5 text-sm font-semibold outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all"
-                placeholder="49"
-              />
-              <p className="text-[11px] text-muted-foreground mt-1">Fee for express rider dispatch.</p>
-            </div>
+            {settings.hyperlocalEnabled === true && (
+              <>
+                <div>
+                  <label className="block text-xs font-bold text-muted-foreground uppercase tracking-wider mb-1.5">
+                    Hyperlocal Delivery Charge (₹)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={settings.hyperlocalDeliveryCharge ?? 49}
+                    onChange={(e) => update('hyperlocalDeliveryCharge', Number(e.target.value))}
+                    className="w-full rounded-xl border border-border bg-background px-4 py-2.5 text-sm font-semibold outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all"
+                    placeholder="49"
+                  />
+                  <p className="text-[11px] text-muted-foreground mt-1">Fee for express rider dispatch.</p>
+                </div>
 
-            <div>
-              <label className="block text-xs font-bold text-muted-foreground uppercase tracking-wider mb-1.5">
-                Hyperlocal Estimated Time (Mins)
-              </label>
-              <input
-                type="number"
-                min={1}
-                value={settings.hyperlocalEstimatedMins ?? 45}
-                onChange={(e) => update('hyperlocalEstimatedMins', Number(e.target.value))}
-                className="w-full rounded-xl border border-border bg-background px-4 py-2.5 text-sm font-semibold outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all"
-                placeholder="45"
-              />
-              <p className="text-[11px] text-muted-foreground mt-1">Displayed to customer as initial ETA.</p>
-            </div>
+                <div>
+                  <label className="block text-xs font-bold text-muted-foreground uppercase tracking-wider mb-1.5">
+                    Hyperlocal Estimated Time (Mins)
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    value={settings.hyperlocalEstimatedMins ?? 45}
+                    onChange={(e) => update('hyperlocalEstimatedMins', Number(e.target.value))}
+                    className="w-full rounded-xl border border-border bg-background px-4 py-2.5 text-sm font-semibold outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all"
+                    placeholder="45"
+                  />
+                  <p className="text-[11px] text-muted-foreground mt-1">Displayed to customer as initial ETA.</p>
+                </div>
 
-            <div>
-              <label className="block text-xs font-bold text-muted-foreground uppercase tracking-wider mb-1.5">
-                Max Hyperlocal Radius (Km)
-              </label>
-              <input
-                type="number"
-                step="0.5"
-                min={1}
-                value={settings.hyperlocalMaxRadiusKm ?? 15}
-                onChange={(e) => update('hyperlocalMaxRadiusKm', Number(e.target.value))}
-                className="w-full rounded-xl border border-border bg-background px-4 py-2.5 text-sm font-semibold outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all"
-                placeholder="15"
-              />
-              <p className="text-[11px] text-muted-foreground mt-1">Addresses further than this use standard courier.</p>
-            </div>
+                <div>
+                  <label className="block text-xs font-bold text-muted-foreground uppercase tracking-wider mb-1.5">
+                    Max Hyperlocal Radius (Km)
+                  </label>
+                  <input
+                    type="number"
+                    step="0.5"
+                    min={1}
+                    value={settings.hyperlocalMaxRadiusKm ?? 15}
+                    onChange={(e) => update('hyperlocalMaxRadiusKm', Number(e.target.value))}
+                    className="w-full rounded-xl border border-border bg-background px-4 py-2.5 text-sm font-semibold outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all"
+                    placeholder="15"
+                  />
+                  <p className="text-[11px] text-muted-foreground mt-1">Addresses further than this use standard courier.</p>
+                </div>
+              </>
+            )}
 
             <div>
               <label className="block text-xs font-bold text-muted-foreground uppercase tracking-wider mb-1.5">

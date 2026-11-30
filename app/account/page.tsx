@@ -17,7 +17,8 @@ import {
   FaArrowRight, 
   FaGear, 
   FaArrowRightFromBracket,
-  FaBagShopping
+  FaBagShopping,
+  FaRotateLeft,
 } from 'react-icons/fa6'
 
 const StatusBadge = ({ order }: { order: OrderResponseDTO }) => {
@@ -402,6 +403,20 @@ export default function AccountOverviewPage() {
             <div className="min-w-0 flex-1">
               <p className="text-sm font-bold text-slate-900 dark:text-white truncate">Wishlist</p>
               <p className="text-xs text-slate-500 dark:text-zinc-400 truncate">Saved products</p>
+            </div>
+            <FaChevronRight size={11} className="text-slate-400 group-hover:translate-x-0.5 transition-transform shrink-0" />
+          </Link>
+
+          <Link
+            href="/account/returns"
+            className="p-4 rounded-xl bg-white dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-800 hover:border-slate-300 dark:hover:border-zinc-700 transition-all flex items-center gap-3.5 group"
+          >
+            <div className="size-9 rounded-lg bg-slate-100 dark:bg-zinc-800 flex items-center justify-center text-slate-600 dark:text-zinc-400 group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors shrink-0">
+              <FaRotateLeft size={15} />
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-bold text-slate-900 dark:text-white truncate">My Returns</p>
+              <p className="text-xs text-slate-500 dark:text-zinc-400 truncate">Pickups &amp; refunds</p>
             </div>
             <FaChevronRight size={11} className="text-slate-400 group-hover:translate-x-0.5 transition-transform shrink-0" />
           </Link>

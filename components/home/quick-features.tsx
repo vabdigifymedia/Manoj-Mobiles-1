@@ -1,13 +1,15 @@
 'use client'
 
 import { FaRightLeft, FaPercent, FaTruckFast, FaBuildingColumns } from 'react-icons/fa6'
+import { useStore } from '@/components/store-provider'
 
 export function QuickFeatures() {
+  const { hyperlocalEnabled } = useStore()
   const features = [
     { icon: FaPercent, label: 'Easy EMI' },
     { icon: FaBuildingColumns, label: 'Bank Offers' },
     { icon: FaRightLeft, label: 'Exchange Offers' },
-    { icon: FaTruckFast, label: 'Express Delivery' },
+    { icon: FaTruckFast, label: hyperlocalEnabled ? 'Express Delivery' : 'Insured Courier Delivery' },
   ]
 
   return (

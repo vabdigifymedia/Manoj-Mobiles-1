@@ -5,6 +5,7 @@ import { useParams, useRouter } from 'next/navigation'
 import Link from 'next/link'
 import Cookies from 'js-cookie'
 import { apiClient, formatINR } from '@/lib/apiClient'
+import { useAdminSettings } from '@/lib/admin-settings-context'
 import type {
   OrderResponseDTO,
   DeliveryPartnerDTO,
@@ -63,6 +64,7 @@ const statusOrder = ['PLACED', 'CONFIRMED', 'PACKED', 'SHIPPED', 'OUT_FOR_DELIVE
 export default function AdminOrderDetailsPage() {
   const { id } = useParams() as { id: string }
   const router = useRouter()
+  const { hyperlocalEnabled } = useAdminSettings()
 
   const [order, setOrder] = useState<OrderResponseDTO | null>(null)
   const [loading, setLoading] = useState(true)
@@ -122,8 +124,13 @@ export default function AdminOrderDetailsPage() {
   useEffect(() => {
     fetchOrder()
     fetchOrderInvoiceMetadata()
-    fetchAgentsAndPartners()
   }, [id])
+
+  useEffect(() => {
+    if (hyperlocalEnabled) {
+      fetchAgentsAndPartners()
+    }
+  }, [hyperlocalEnabled])
 
   const fetchOrder = async () => {
     try {
@@ -838,7 +845,8 @@ export default function AdminOrderDetailsPage() {
               nextStep && (
                 nextStep === 'OUT_FOR_DELIVERY' &&
                 order.deliveryType === 'HYPERLOCAL' &&
-                !order.deliveryPartnerInfo ? (
+                !order.deliveryPartnerInfo &&
+                hyperlocalEnabled ? (
                   <button
                     type="button"
                     onClick={() => setShowHyperlocalModal(true)}
@@ -926,7 +934,7 @@ export default function AdminOrderDetailsPage() {
                         {updatingStatus ? '...' : `Mark ${step.split('_')[0]}`}
                       </button>
                     )
-                  } else if (isNext && order.deliveryType === 'HYPERLOCAL' && step === 'OUT_FOR_DELIVERY') {
+                  } else if (isNext && order.deliveryType === 'HYPERLOCAL' && step === 'OUT_FOR_DELIVERY' && hyperlocalEnabled) {
                     actionNode = order.deliveryPartnerInfo ? (
                       <button
                         type="button"
@@ -977,8 +985,9 @@ export default function AdminOrderDetailsPage() {
         </div>
       </div>
 
-      {/* LIVE MAP TRACKER ONLY FOR HYPERLOCAL (Avoids duplicating Standard Courier card) */}
-      {order.deliveryType === 'HYPERLOCAL' &&
+      {/* LIVE MAP TRACKER ONLY FOR HYPERLOCAL WHEN FEATURE FLAG ENABLED */}
+      {hyperlocalEnabled &&
+        order.deliveryType === 'HYPERLOCAL' &&
         order.orderStatus !== 'CANCELLED' &&
         order.orderStatus !== 'PAYMENT_FAILED' && (
           <HyperlocalTracker order={order} mode="admin" onStatusChange={handleTrackingEvent} />
@@ -1293,6 +1302,18 @@ export default function AdminOrderDetailsPage() {
                       Shipment cannot be dispatched in current status ({order.orderStatus.replace(/_/g, ' ')}).
                     </p>
                   )
+                ) : !hyperlocalEnabled ? (
+                  <div className="rounded-xl border border-border bg-muted/20 p-4 text-xs text-muted-foreground space-y-1">
+                    <p className="font-bold text-foreground">Hyperlocal Delivery: Inactive</p>
+                    <p>
+                      Hyperlocal dispatch controls are hidden because <code>HYPERLOCAL_ENABLED=false</code> on the backend.
+                    </p>
+                    {order.deliveryPartnerInfo && (
+                      <p className="font-mono pt-1 text-foreground">
+                        Previous Rider: {order.deliveryPartnerInfo.name} ({order.deliveryPartnerInfo.vehicleNo})
+                      </p>
+                    )}
+                  </div>
                 ) : (
                   /* HYPERLOCAL Fulfillment Bar */
                   <div className="space-y-4">
