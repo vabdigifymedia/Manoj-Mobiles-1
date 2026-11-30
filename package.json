@@ -28,6 +28,8 @@
     "fast-average-color": "^9.5.2",
     "framer-motion": "^13.1.0",
     "js-cookie": "^3.0.8",
+    "jspdf": "^4.2.1",
+    "jspdf-autotable": "^5.0.9",
     "leaflet": "^1.9.4",
     "lucide-react": "^1.31.0",
     "next": "16.3.0",

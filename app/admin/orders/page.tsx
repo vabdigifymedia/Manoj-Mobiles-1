@@ -3,9 +3,13 @@
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { FaFilter, FaCircleCheck, FaArrowLeft, FaArrowRotateLeft, FaBox, FaClock, FaMagnifyingGlass, FaTruckFast, FaCircleXmark, FaMotorcycle, FaChevronRight, FaWallet, FaTruck, FaFileInvoice, FaTriangleExclamation, FaMapPin } from 'react-icons/fa6'
+import Cookies from 'js-cookie'
+import { FaCircleCheck, FaArrowLeft, FaArrowRotateLeft, FaBox, FaClock, FaTruckFast, FaCircleXmark, FaMotorcycle, FaFileInvoice, FaDownload, FaEye, FaUser } from 'react-icons/fa6'
 import { apiClient, formatINR } from '@/lib/apiClient'
 import { OrderResponseDTO, DeliveryPartnerResponseDTO } from '@/lib/types'
+import type { OrderMetadataRecord, ResolvedOrderInvoiceData, StoredAddressProfile } from '@/lib/invoiceCalculator'
+import { downloadInvoicePdf } from '@/lib/invoicePdf'
+import { InvoicePreviewModal } from '@/components/orders/invoice-preview-modal'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Checkbox } from '@/components/ui/checkbox'
 
@@ -39,18 +43,69 @@ export default function AdminOrdersPage() {
   
   // Delivery Partner
   const [activePartners, setActivePartners] = useState<DeliveryPartnerResponseDTO[]>([])
+  const [metaByOrderId, setMetaByOrderId] = useState<Record<string, OrderMetadataRecord>>({})
+  const [profilesByAddressId, setProfilesByAddressId] = useState<Record<string, StoredAddressProfile>>({})
+  const [previewInvoice, setPreviewInvoice] = useState<ResolvedOrderInvoiceData | null>(null)
+  const [loadingInvoiceId, setLoadingInvoiceId] = useState<string | null>(null)
 
   const loadOrders = async (p: number) => {
     try {
       setLoading(true)
       const res = await apiClient.getAdminOrders(p, 20)
-      setOrders(res.data.data.content || [])
+      const list = res.data.data.content || []
+      setOrders(list)
       setTotalPages(res.data.data.totalPages || 0)
       setTotalElements(res.data.data.totalElements || 0)
+
+      if (list.length > 0) {
+        const orderIds = list.map(o => o.id).filter(Boolean).join(',')
+        const addressIds = list.map(o => o.address?.id).filter((id): id is string => Boolean(id)).join(',')
+        const token = Cookies.get('accessToken')
+        const metaRes = await fetch(
+          `/api/admin/orders-meta?orderIds=${encodeURIComponent(orderIds)}&addressIds=${encodeURIComponent(addressIds)}`,
+          { headers: token ? { Authorization: `Bearer ${token}` } : {} }
+        ).catch(() => null)
+        if (metaRes?.ok) {
+          const json = await metaRes.json()
+          setMetaByOrderId(json?.data || {})
+          setProfilesByAddressId(json?.addressProfiles || {})
+        }
+      }
     } catch {
       // silently fail
     } finally {
       setLoading(false)
+    }
+  }
+
+  const fetchOrGenerateAdminInvoice = async (order: OrderResponseDTO, mode: 'preview' | 'pdf', e: React.MouseEvent) => {
+    e.stopPropagation()
+    setLoadingInvoiceId(order.id)
+    try {
+      const token = Cookies.get('accessToken')
+      const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {}
+      let res = await fetch(`/api/admin/orders-meta/${encodeURIComponent(order.id)}`, { headers })
+      let json = res.ok ? await res.json() : null
+      let resolved: ResolvedOrderInvoiceData | null = json?.data || null
+
+      if (resolved && !resolved.invoiceNumber) {
+        res = await fetch(`/api/admin/orders-meta/${encodeURIComponent(order.id)}`, {
+          method: 'POST',
+          headers,
+        })
+        json = res.ok ? await res.json() : null
+        resolved = json?.data || resolved
+      }
+
+      if (resolved) {
+        if (mode === 'pdf') {
+          await downloadInvoicePdf(resolved)
+        } else {
+          setPreviewInvoice(resolved)
+        }
+      }
+    } finally {
+      setLoadingInvoiceId(null)
     }
   }
 
@@ -206,17 +261,20 @@ export default function AdminOrdersPage() {
                     />
                   </th>
                 )}
-                <th className="px-6 py-4 font-semibold">Order #</th>
-                <th className="px-6 py-4 font-semibold">Date</th>
-                <th className="px-6 py-4 font-semibold">Delivery Type</th>
-                <th className="px-6 py-4 font-semibold">Status</th>
-                <th className="px-6 py-4 font-semibold text-right">Total</th>
+                <th className="px-3 py-3 font-semibold">Order #</th>
+                <th className="px-3 py-3 font-semibold">Customer</th>
+                <th className="px-3 py-3 font-semibold">Date</th>
+                <th className="px-3 py-3 font-semibold">Payment</th>
+                <th className="px-3 py-3 font-semibold">Status</th>
+                <th className="px-3 py-3 font-semibold">Invoice</th>
+                <th className="px-3 py-3 font-semibold text-right">Total</th>
+                <th className="px-3 py-3 font-semibold text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
               {loading ? (
                 <tr>
-                  <td colSpan={6} className="px-6 py-8 text-center text-muted-foreground">
+                  <td colSpan={8} className="px-6 py-8 text-center text-muted-foreground">
                     <div className="flex items-center justify-center gap-2">
                       <span className="animate-spin rounded-full h-4 w-4 border-2 border-primary border-t-transparent" />
                       Loading...
@@ -225,7 +283,7 @@ export default function AdminOrdersPage() {
                 </tr>
               ) : filteredOrders.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="px-6 py-12 text-center">
+                  <td colSpan={8} className="px-6 py-12 text-center">
                     <div className="inline-flex items-center justify-center size-16 rounded-full bg-muted text-muted-foreground mb-4">
                       <FaBox size={24} />
                     </div>
@@ -237,6 +295,12 @@ export default function AdminOrdersPage() {
                 const config = statusConfig[order.orderStatus] || statusConfig.PLACED
                 const StatusIcon = config.icon
                 const isSelected = selectedOrderIds.has(order.id)
+                const meta = metaByOrderId[order.id]
+                const addrProfile = order.address?.id ? profilesByAddressId[order.address.id] : undefined
+                const customerName = meta?.customer?.fullName || addrProfile?.fullName || 'Not Available'
+                const customerPhone = meta?.customer?.mobile || addrProfile?.mobile || 'Not Available'
+                const invoiceNo = meta?.invoiceNumber || order.invoiceNumber || null
+
                 return (
                   <tr 
                     key={order.id} 
@@ -244,27 +308,91 @@ export default function AdminOrdersPage() {
                     className={`transition-colors cursor-pointer ${isSelected ? 'bg-primary/5' : 'hover:bg-muted/30'}`}
                   >
                     {isBulkAssignMode && (
-                      <td className="px-6 py-4" onClick={(e) => toggleSelect(order.id, e)}>
+                      <td className="px-3 py-3" onClick={(e) => toggleSelect(order.id, e)}>
                         <Checkbox checked={isSelected} />
                       </td>
                     )}
-                    <td className="px-6 py-4 font-bold text-foreground">
-                      <div>{order.orderNumber}</div>
-                      <div className="text-xs text-muted-foreground font-normal mt-1">{order.orderItems?.length || 0} items</div>
+                    <td className="px-3 py-3 font-bold text-foreground whitespace-nowrap">
+                      <div className="text-xs sm:text-sm">{order.orderNumber}</div>
+                      <div className="text-[11px] text-muted-foreground font-normal mt-0.5">{order.orderItems?.length || 0} items</div>
                     </td>
-                    <td className="px-6 py-4 text-muted-foreground">{new Date(order.placedAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}</td>
-                    <td className="px-6 py-4">
-                      <span className={`inline-flex px-2 py-1 rounded text-xs font-bold border ${order.deliveryType === 'HYPERLOCAL' ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-500/10 dark:border-emerald-500/20' : 'bg-slate-50 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-400 dark:border-slate-700'}`}>
-                        {order.deliveryType || 'N/A'}
+                    <td className="px-3 py-3 max-w-[175px]">
+                      <div className="flex items-center gap-1.5 font-bold text-foreground text-xs sm:text-sm">
+                        <FaUser size={10} className="text-blue-600 shrink-0" />
+                        <span className="truncate">{customerName}</span>
+                      </div>
+                      <div className="text-[11px] text-muted-foreground mt-0.5 font-mono truncate">
+                        {customerPhone}
+                      </div>
+                    </td>
+                    <td className="px-3 py-3 text-muted-foreground whitespace-nowrap">
+                      <div className="font-medium text-foreground text-xs">
+                        {new Date(order.placedAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}
+                      </div>
+                      <div className="text-[11px] text-muted-foreground">
+                        {new Date(order.placedAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}
+                      </div>
+                    </td>
+                    <td className="px-3 py-3 whitespace-nowrap">
+                      <div className="text-xs font-bold text-foreground">
+                        {order.paymentMethod === 'COD' ? 'COD' : 'Online'}
+                      </div>
+                      <span className={`inline-block mt-0.5 text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                        order.paymentStatus === 'SUCCESS'
+                          ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
+                          : order.paymentStatus === 'FAILED'
+                          ? 'bg-red-100 text-red-700'
+                          : 'bg-amber-100 text-amber-700'
+                      }`}>
+                        {order.paymentStatus}
                       </span>
                     </td>
-                    <td className="px-6 py-4">
-                      <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-bold ${config.color}`}>
-                        <StatusIcon size={12} />
+                    <td className="px-3 py-3 whitespace-nowrap">
+                      <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-bold ${config.color}`}>
+                        <StatusIcon size={11} />
                         {order.orderStatus.replace(/_/g, ' ')}
                       </span>
                     </td>
-                    <td className="px-6 py-4 font-bold text-right">{formatINR(order.totalAmount)}</td>
+                    <td className="px-3 py-3 whitespace-nowrap">
+                      {invoiceNo ? (
+                        <span className="inline-flex items-center gap-1 font-mono text-[11px] font-bold text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/50 border border-blue-200 dark:border-blue-800 px-2 py-0.5 rounded-lg">
+                          <FaFileInvoice size={10} />
+                          {invoiceNo}
+                        </span>
+                      ) : (
+                        <span className="text-xs text-muted-foreground font-medium">Not Generated</span>
+                      )}
+                    </td>
+                    <td className="px-3 py-3 font-bold text-right whitespace-nowrap text-xs sm:text-sm">{formatINR(order.totalAmount)}</td>
+                    <td className="px-3 py-3 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                      <div className="inline-flex items-center gap-1.5">
+                        <Link
+                          href={`/admin/orders/${order.id}`}
+                          className="inline-flex items-center gap-1 rounded-lg border border-border bg-background hover:bg-muted px-2.5 py-1.5 text-xs font-bold text-foreground transition-colors"
+                          title="View Customer & Order Details"
+                        >
+                          <FaEye size={11} /> View
+                        </Link>
+                        <button
+                          type="button"
+                          onClick={(e) => fetchOrGenerateAdminInvoice(order, 'preview', e)}
+                          disabled={loadingInvoiceId === order.id}
+                          className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 hover:bg-blue-100 px-2.5 py-1.5 text-xs font-bold text-blue-700 transition-colors disabled:opacity-50"
+                          title="Preview Invoice"
+                        >
+                          <FaFileInvoice size={11} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => fetchOrGenerateAdminInvoice(order, 'pdf', e)}
+                          disabled={loadingInvoiceId === order.id}
+                          className="inline-flex items-center gap-1 rounded-lg bg-blue-600 hover:bg-blue-700 px-2.5 py-1.5 text-xs font-bold text-white transition-colors disabled:opacity-50"
+                          title="Download Invoice PDF"
+                        >
+                          <FaDownload size={11} />
+                        </button>
+                      </div>
+                    </td>
                   </tr>
                 )
               })}
@@ -317,7 +445,11 @@ export default function AdminOrdersPage() {
         </div>
       )}
 
-
+      <InvoicePreviewModal
+        open={Boolean(previewInvoice)}
+        onClose={() => setPreviewInvoice(null)}
+        invoice={previewInvoice}
+      />
     </div>
   )
 }

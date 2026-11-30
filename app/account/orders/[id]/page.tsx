@@ -6,6 +6,8 @@ import { apiClient, formatINR } from '@/lib/apiClient'
 import type { OrderResponseDTO, TrackingEventDTO } from '@/lib/types'
 import { FaChevronLeft, FaDownload, FaLocationCrosshairs, FaBolt } from 'react-icons/fa6'
 import Link from 'next/link'
+import Cookies from 'js-cookie'
+import { downloadInvoicePdf } from '@/lib/invoicePdf'
 import { HyperlocalTracker } from '@/components/order/HyperlocalTracker'
 import { StandardTracker } from '@/components/order/StandardTracker'
 import TrackingTimeline from '@/components/ui/order-history'
@@ -16,6 +18,26 @@ export default function OrderDetailsPage() {
   const router = useRouter()
   const [order, setOrder] = useState<OrderResponseDTO | null>(null)
   const [loading, setLoading] = useState(true)
+  const [downloadingInvoice, setDownloadingInvoice] = useState(false)
+
+  const handleDownloadCustomerInvoice = async () => {
+    if (!order) return
+    setDownloadingInvoice(true)
+    try {
+      const token = Cookies.get('accessToken')
+      const res = await fetch(`/api/orders/${encodeURIComponent(order.id)}/invoice`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      })
+      if (res.ok) {
+        const json = await res.json()
+        if (json?.data) {
+          await downloadInvoicePdf(json.data)
+        }
+      }
+    } finally {
+      setDownloadingInvoice(false)
+    }
+  }
 
   useEffect(() => {
     if (!id) return
@@ -85,8 +107,13 @@ export default function OrderDetailsPage() {
               <FaBolt size={12} /> Live Tracking
             </Link>
           )}
-          <button className="flex items-center gap-2 bg-slate-900 text-white dark:bg-white dark:text-zinc-900 px-4 py-2 rounded-xl font-semibold text-sm hover:opacity-90 transition-opacity">
-            <FaDownload /> Invoice
+          <button
+            type="button"
+            onClick={handleDownloadCustomerInvoice}
+            disabled={downloadingInvoice}
+            className="flex items-center gap-2 bg-slate-900 text-white dark:bg-white dark:text-zinc-900 px-4 py-2 rounded-xl font-semibold text-sm hover:opacity-90 transition-opacity disabled:opacity-50 cursor-pointer"
+          >
+            <FaDownload /> {downloadingInvoice ? 'Preparing...' : 'Invoice'}
           </button>
         </div>
       </div>

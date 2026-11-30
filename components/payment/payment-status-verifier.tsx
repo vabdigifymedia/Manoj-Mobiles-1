@@ -168,6 +168,41 @@ export function PaymentStatusVerifier({ orderIdFromRoute }: PaymentStatusVerifie
       return ((res.data as any)?.data ?? res.data) as PaymentVerifyPayload
     }
 
+    const syncOrderInvoiceSnapshot = async (data: PaymentVerifyPayload) => {
+      const orderId = data?.id || data?.orderId || resolvedOrderId
+      if (!orderId) return
+      try {
+        let pendingMeta: Record<string, unknown> = {}
+        try {
+          const raw = sessionStorage.getItem(`pendingOrderMeta_${orderId}`)
+          if (raw) {
+            pendingMeta = JSON.parse(raw)
+            sessionStorage.removeItem(`pendingOrderMeta_${orderId}`)
+          }
+        } catch {}
+
+        const token = Cookies.get('accessToken')
+        await fetch('/api/orders/record', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+          body: JSON.stringify({
+            ...pendingMeta,
+            orderId,
+            orderNumber: data.orderNumber || (pendingMeta.orderNumber as string) || '',
+            paymentSnapshot: {
+              method: data.paymentMethod,
+              status: data.paymentStatus,
+              txnId: data.txnId,
+              paidAt: data.paidAt,
+            },
+          }),
+        }).catch(() => {})
+      } catch {}
+    }
+
     const runVerificationFlow = async () => {
       setPhase('loading')
       setPollAttempt(0)
@@ -182,6 +217,7 @@ export function PaymentStatusVerifier({ orderIdFromRoute }: PaymentStatusVerifie
         const outcome = classifyPaymentOutcome(initialData)
 
         if (outcome === 'SUCCESS') {
+          await syncOrderInvoiceSnapshot(initialData)
           clearPendingSessionOrderId()
           await clearCartRef.current()
           if (!cancelledRef.current) {
@@ -213,6 +249,7 @@ export function PaymentStatusVerifier({ orderIdFromRoute }: PaymentStatusVerifie
             const polledOutcome = classifyPaymentOutcome(polledData)
 
             if (polledOutcome === 'SUCCESS') {
+              await syncOrderInvoiceSnapshot(polledData)
               clearPendingSessionOrderId()
               await clearCartRef.current()
               if (!cancelledRef.current) {

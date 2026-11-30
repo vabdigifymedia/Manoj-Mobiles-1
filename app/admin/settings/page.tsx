@@ -1,9 +1,11 @@
 'use client'
 
 import { useState, useEffect } from 'react'
-import { FaFloppyDisk, FaStore, FaMessage, FaLocationDot, FaBullhorn, FaImage, FaBolt, FaTruckFast } from 'react-icons/fa6'
+import Cookies from 'js-cookie'
+import { FaFloppyDisk, FaStore, FaMessage, FaLocationDot, FaBullhorn, FaImage, FaBolt, FaFileInvoice } from 'react-icons/fa6'
 import { apiClient } from '@/lib/apiClient'
 import type { StoreSettingResponseDTO, StoreSettingRequestDTO } from '@/lib/types'
+import type { InvoiceBusinessSettings } from '@/lib/invoiceCalculator'
 import { BannerImageUploader } from '@/components/admin/banner-image-uploader'
 import { StoreLocationPicker } from '@/components/admin/StoreLocationPicker'
 import { Switch } from '@/components/ui/switch'
@@ -42,6 +44,31 @@ export default function AdminSettingsPage() {
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const [success, setSuccess] = useState('')
+  const [invoiceSettings, setInvoiceSettings] = useState<InvoiceBusinessSettings>({
+    legalBusinessName: 'MANOJ MOBILE RETAIL STORES PVT LTD',
+    storeAddress: '',
+    sellerState: 'Delhi',
+    supportPhone: '',
+    supportEmail: '',
+    gstin: '',
+    invoicePrefix: 'EMI',
+    pricesIncludeTax: true,
+    termsAndConditions: '',
+  })
+
+  useEffect(() => {
+    const token = Cookies.get('accessToken')
+    fetch('/api/admin/invoice-settings', {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    })
+      .then(r => (r.ok ? r.json() : null))
+      .then(json => {
+        if (json?.data) {
+          setInvoiceSettings(prev => ({ ...prev, ...json.data }))
+        }
+      })
+      .catch(() => {})
+  }, [])
 
   useEffect(() => {
     // 1. Try reading cached settings first for instant rendering
@@ -150,6 +177,23 @@ export default function AdminSettingsPage() {
       } catch (apiErr) {
         console.warn('Backend API update notice: Saved to local single source of truth.', apiErr)
       }
+
+      // 4. Persist Invoice & Tax Configuration
+      const token = Cookies.get('accessToken')
+      await fetch('/api/admin/invoice-settings', {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({
+          ...invoiceSettings,
+          legalBusinessName: invoiceSettings.legalBusinessName || dto.storeName,
+          storeAddress: invoiceSettings.storeAddress || dto.storeAddress,
+          supportPhone: invoiceSettings.supportPhone || dto.supportPhone,
+          supportEmail: invoiceSettings.supportEmail || dto.supportEmail,
+        }),
+      }).catch(() => {})
 
       setSuccess('Store settings saved successfully! Website updated in real-time.')
       setTimeout(() => setSuccess(''), 4000)
@@ -425,6 +469,89 @@ export default function AdminSettingsPage() {
                 placeholder="999"
               />
               <p className="text-[11px] text-muted-foreground mt-1">Orders above this get free delivery.</p>
+            </div>
+          </div>
+        </div>
+
+        {/* Tax & Invoice Configuration */}
+        <div className="rounded-2xl border border-border bg-card p-6 shadow-xs space-y-5">
+          <div className="flex items-center justify-between flex-wrap gap-4 border-b border-border pb-4">
+            <div className="flex items-center gap-2">
+              <FaFileInvoice size={18} className="text-blue-600" />
+              <div>
+                <h2 className="text-lg font-bold text-foreground">Invoice &amp; GST Configuration</h2>
+                <p className="text-xs text-muted-foreground font-medium">
+                  Configure legal seller details shown on automatic invoices. Leave GSTIN blank if unregistered (issues INVOICE instead of TAX INVOICE).
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-3 bg-muted/40 px-3.5 py-2 rounded-xl border border-border">
+              <span className="text-xs font-bold text-foreground">Prices Include Tax</span>
+              <Switch
+                checked={invoiceSettings.pricesIncludeTax !== false}
+                onCheckedChange={(val) => setInvoiceSettings(prev => ({ ...prev, pricesIncludeTax: val }))}
+              />
+            </div>
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label className="block text-xs font-bold text-muted-foreground uppercase tracking-wider mb-1.5">
+                Legal Business Name
+              </label>
+              <input
+                value={invoiceSettings.legalBusinessName || ''}
+                onChange={(e) => setInvoiceSettings(prev => ({ ...prev, legalBusinessName: e.target.value }))}
+                className="w-full rounded-xl border border-border bg-background px-4 py-2.5 text-sm font-medium outline-none focus:border-primary"
+                placeholder="MANOJ MOBILE RETAIL STORES PVT LTD"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-muted-foreground uppercase tracking-wider mb-1.5">
+                GSTIN (Optional)
+              </label>
+              <input
+                value={invoiceSettings.gstin || ''}
+                onChange={(e) => setInvoiceSettings(prev => ({ ...prev, gstin: e.target.value.toUpperCase() }))}
+                maxLength={15}
+                className="w-full rounded-xl border border-border bg-background px-4 py-2.5 text-sm font-mono uppercase outline-none focus:border-primary"
+                placeholder="Leave blank if not configured"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-muted-foreground uppercase tracking-wider mb-1.5">
+                Seller State (for CGST/SGST vs IGST)
+              </label>
+              <input
+                value={invoiceSettings.sellerState || ''}
+                onChange={(e) => setInvoiceSettings(prev => ({ ...prev, sellerState: e.target.value }))}
+                className="w-full rounded-xl border border-border bg-background px-4 py-2.5 text-sm font-medium outline-none focus:border-primary"
+                placeholder="Delhi"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-muted-foreground uppercase tracking-wider mb-1.5">
+                Invoice Number Prefix
+              </label>
+              <input
+                value={invoiceSettings.invoicePrefix || 'EMI'}
+                onChange={(e) => setInvoiceSettings(prev => ({ ...prev, invoicePrefix: e.target.value.toUpperCase() }))}
+                maxLength={10}
+                className="w-full rounded-xl border border-border bg-background px-4 py-2.5 text-sm font-mono uppercase outline-none focus:border-primary"
+                placeholder="EMI"
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <label className="block text-xs font-bold text-muted-foreground uppercase tracking-wider mb-1.5">
+                Invoice Terms &amp; Conditions (Optional)
+              </label>
+              <textarea
+                rows={2}
+                value={invoiceSettings.termsAndConditions || ''}
+                onChange={(e) => setInvoiceSettings(prev => ({ ...prev, termsAndConditions: e.target.value }))}
+                className="w-full rounded-xl border border-border bg-background px-4 py-2.5 text-sm font-medium outline-none focus:border-primary resize-none"
+                placeholder="Shown on invoice footer only when configured"
+              />
             </div>
           </div>
         </div>

@@ -1,8 +1,10 @@
 'use client'
 
 import { useEffect, useState } from 'react'
+import Cookies from 'js-cookie'
 import { apiClient } from '@/lib/apiClient'
 import type { AddressResponseDTO } from '@/lib/types'
+import { buildCombinedAddressLine, type StoredAddressProfile } from '@/lib/invoiceCalculator'
 import { FaMapLocationDot, FaPlus, FaPen, FaTrashCan } from 'react-icons/fa6'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { useStore } from '@/components/store-provider'
@@ -11,6 +13,7 @@ import { AddressLocationPicker } from '@/components/address/AddressLocationPicke
 export default function AddressesPage() {
   const { showToast } = useStore()
   const [addresses, setAddresses] = useState<AddressResponseDTO[]>([])
+  const [addressProfiles, setAddressProfiles] = useState<Record<string, StoredAddressProfile>>({})
   const [loading, setLoading] = useState(true)
 
   // Add/Edit Address Form State
@@ -19,7 +22,9 @@ export default function AddressesPage() {
   const [editingId, setEditingId] = useState<string | null>(null)
   
   const [label, setLabel] = useState('Home')
-  const [addressLine, setAddressLine] = useState('')
+  const [houseNumber, setHouseNumber] = useState('')
+  const [streetArea, setStreetArea] = useState('')
+  const [landmark, setLandmark] = useState('')
   const [pincode, setPincode] = useState('')
   const [city, setCity] = useState('')
   const [state, setState] = useState('')
@@ -34,7 +39,22 @@ export default function AddressesPage() {
 
   const fetchAddresses = () => {
     apiClient.getUserAddresses(0, 50)
-      .then(res => setAddresses(res.data?.data?.content || []))
+      .then(async res => {
+        const list = res.data?.data?.content || []
+        setAddresses(list)
+        const ids = list.map(a => a.id).filter(Boolean)
+        if (ids.length > 0) {
+          const token = Cookies.get('accessToken')
+          const metaRes = await fetch(
+            `/api/orders/address-meta?addressIds=${encodeURIComponent(ids.join(','))}`,
+            { headers: token ? { Authorization: `Bearer ${token}` } : {} }
+          ).catch(() => null)
+          if (metaRes?.ok) {
+            const json = await metaRes.json()
+            if (json?.data) setAddressProfiles(json.data)
+          }
+        }
+      })
       .catch(() => setAddresses([]))
       .finally(() => setLoading(false))
   }
@@ -61,17 +81,20 @@ export default function AddressesPage() {
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!addressLine || !city || !state || !pincode) return
+    const combinedAddressLine = buildCombinedAddressLine({ houseNumber, streetArea, landmark })
+    if (!combinedAddressLine || !city || !state || !pincode) return
     setSaving(true)
 
     const effectiveLat = lat != null ? Number(lat) : 28.5355
     const effectiveLng = lng != null ? Number(lng) : 77.3910
+    const token = Cookies.get('accessToken')
 
     try {
+      let saved: AddressResponseDTO
       if (editingId) {
-        await apiClient.updateAddress(editingId, {
+        const res = await apiClient.updateAddress(editingId, {
           label,
-          addressLine,
+          addressLine: combinedAddressLine,
           city,
           state,
           pincode,
@@ -81,11 +104,12 @@ export default function AddressesPage() {
           longitude: effectiveLng,
           isDefault: addresses.find(a => a.id === editingId)?.isDefault || false
         })
+        saved = res.data.data
         showToast({ message: 'Address updated successfully', type: 'success' })
       } else {
-        await apiClient.createAddress({
+        const res = await apiClient.createAddress({
           label,
-          addressLine,
+          addressLine: combinedAddressLine,
           city,
           state,
           pincode,
@@ -95,8 +119,33 @@ export default function AddressesPage() {
           longitude: effectiveLng,
           isDefault: addresses.length === 0
         })
+        saved = res.data.data
         showToast({ message: 'Address added successfully', type: 'success' })
       }
+
+      if (saved?.id) {
+        await fetch('/api/orders/address-meta', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+          body: JSON.stringify({
+            addressId: saved.id,
+            label,
+            houseNumber: houseNumber.trim(),
+            streetArea: streetArea.trim(),
+            landmark: landmark.trim(),
+            addressLine: combinedAddressLine,
+            city: city.trim(),
+            state: state.trim(),
+            pincode: pincode.trim(),
+            lat: effectiveLat,
+            lng: effectiveLng,
+          }),
+        }).catch(() => {})
+      }
+
       setShowForm(false)
       fetchAddresses()
     } catch (err: any) {
@@ -107,9 +156,21 @@ export default function AddressesPage() {
   }
 
   const openEdit = (addr: AddressResponseDTO) => {
+    const profile = addressProfiles[addr.id]
     setEditingId(addr.id)
     setLabel(addr.label)
-    setAddressLine(addr.addressLine)
+    if (profile?.houseNumber || profile?.streetArea) {
+      setHouseNumber(profile.houseNumber || '')
+      setStreetArea(profile.streetArea || '')
+      setLandmark(profile.landmark || '')
+    } else {
+      const cleanLine = (addr.addressLine || '').replace(/,\s*Landmark:\s*([^,]+)$/i, '')
+      const landmarkMatch = (addr.addressLine || '').match(/(?:Landmark\s*:\s*|Near\s+)([^,]+)$/i)
+      const parts = cleanLine.split(',').map(s => s.trim()).filter(Boolean)
+      setHouseNumber(parts[0] || cleanLine)
+      setStreetArea(parts.slice(1).join(', ') || '')
+      setLandmark(landmarkMatch?.[1]?.trim() || '')
+    }
     setCity(addr.city)
     setState(addr.state)
     setPincode(addr.pincode)
@@ -121,7 +182,9 @@ export default function AddressesPage() {
   const handleAddNew = () => {
     setEditingId(null)
     setLabel('Home')
-    setAddressLine('')
+    setHouseNumber('')
+    setStreetArea('')
+    setLandmark('')
     setCity('')
     setState('')
     setPincode('')
@@ -204,7 +267,9 @@ export default function AddressesPage() {
             {/* Left Column: Details */}
             <div className="space-y-4 flex flex-col h-full">
               <input type="text" placeholder="Label (e.g. Home, Work)" value={label} onChange={e => setLabel(e.target.value)} className="w-full rounded-2xl border border-border bg-background px-4 py-3 text-sm font-semibold focus:ring-2 focus:ring-primary outline-none" required />
-              <input type="text" placeholder="House/Street Address" value={addressLine} onChange={e => setAddressLine(e.target.value)} className="w-full rounded-2xl border border-border bg-background px-4 py-3 text-sm font-semibold focus:ring-2 focus:ring-primary outline-none" required />
+              <input type="text" placeholder="House / Flat No." value={houseNumber} onChange={e => setHouseNumber(e.target.value)} className="w-full rounded-2xl border border-border bg-background px-4 py-3 text-sm font-semibold focus:ring-2 focus:ring-primary outline-none" required />
+              <input type="text" placeholder="Street / Area" value={streetArea} onChange={e => setStreetArea(e.target.value)} className="w-full rounded-2xl border border-border bg-background px-4 py-3 text-sm font-semibold focus:ring-2 focus:ring-primary outline-none" required />
+              <input type="text" placeholder="Landmark (Optional)" value={landmark} onChange={e => setLandmark(e.target.value)} className="w-full rounded-2xl border border-border bg-background px-4 py-3 text-sm font-semibold focus:ring-2 focus:ring-primary outline-none" />
               
               <div className="relative">
                 <input type="text" maxLength={6} placeholder="Pincode (e.g. 110001)" value={pincode} onChange={e => setPincode(e.target.value.replace(/\D/g, ''))} className="w-full rounded-2xl border border-border bg-background px-4 py-3 text-sm font-semibold focus:ring-2 focus:ring-primary outline-none" required />

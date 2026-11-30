@@ -1,8 +1,9 @@
 'use client'
 
-import React, { useCallback, useEffect, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useParams, useRouter } from 'next/navigation'
 import Link from 'next/link'
+import Cookies from 'js-cookie'
 import { apiClient, formatINR } from '@/lib/apiClient'
 import type {
   OrderResponseDTO,
@@ -14,6 +15,15 @@ import type {
   CourierDispatchRequestDTO,
   CourierScanActivityDTO,
 } from '@/lib/types'
+import {
+  buildSellerDetails,
+  formatCompleteAddress,
+  isSameBillingAsShipping,
+  resolveOrderInvoiceData,
+  type ResolvedOrderInvoiceData,
+} from '@/lib/invoiceCalculator'
+import { downloadInvoicePdf } from '@/lib/invoicePdf'
+import { InvoicePreviewModal, InvoiceDocumentSheet, printInvoiceSheet } from '@/components/orders/invoice-preview-modal'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import TrackingTimeline from '@/components/ui/order-history'
 import { HyperlocalTracker } from '@/components/order/HyperlocalTracker'
@@ -26,7 +36,7 @@ import {
   FaCircleCheck, FaTriangleExclamation, FaBox, FaBolt,
   FaLocationCrosshairs, FaArrowUpRightFromSquare, FaRotate,
   FaWeightHanging, FaRulerCombined, FaTag, FaCopy, FaDownload,
-  FaTruckFast,
+  FaTruckFast, FaUser, FaPhone, FaEnvelope, FaPrint, FaEye, FaSpinner,
 } from 'react-icons/fa6'
 
 const statusOrder = ['PLACED', 'CONFIRMED', 'PACKED', 'SHIPPED', 'OUT_FOR_DELIVERY', 'DELIVERED'];
@@ -66,8 +76,17 @@ export default function AdminOrderDetailsPage() {
   const [courierSuccess, setCourierSuccess] = useState<string | null>(null)
   const [copiedAwb, setCopiedAwb] = useState(false)
 
+  // --- Resolved Customer Details & Automatic Invoice State ---
+  const [resolvedInvoice, setResolvedInvoice] = useState<ResolvedOrderInvoiceData | null>(null)
+  const [loadingInvoiceMeta, setLoadingInvoiceMeta] = useState(false)
+  const [generatingInvoice, setGeneratingInvoice] = useState(false)
+  const [downloadingPdf, setDownloadingPdf] = useState(false)
+  const [showInvoicePreview, setShowInvoicePreview] = useState(false)
+  const [copiedContactField, setCopiedContactField] = useState<string | null>(null)
+
   useEffect(() => {
     fetchOrder()
+    fetchOrderInvoiceMetadata()
     fetchAgentsAndPartners()
   }, [id])
 
@@ -80,6 +99,95 @@ export default function AdminOrderDetailsPage() {
     } finally {
       setLoading(false)
     }
+  }
+
+  const fetchOrderInvoiceMetadata = async () => {
+    try {
+      setLoadingInvoiceMeta(true)
+      const token = Cookies.get('accessToken')
+      const res = await fetch(`/api/admin/orders-meta/${encodeURIComponent(id)}`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        cache: 'no-store',
+      })
+      if (res.ok) {
+        const json = await res.json()
+        if (json?.data) setResolvedInvoice(json.data)
+      }
+    } catch {
+      // Fallback safely to order DTO
+    } finally {
+      setLoadingInvoiceMeta(false)
+    }
+  }
+
+  const handleGenerateInvoice = async (): Promise<ResolvedOrderInvoiceData | null> => {
+    if (!order) return null
+    setGeneratingInvoice(true)
+    try {
+      const token = Cookies.get('accessToken')
+      const res = await fetch(`/api/admin/orders-meta/${encodeURIComponent(order.id)}`, {
+        method: 'POST',
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      })
+      if (res.ok) {
+        const json = await res.json()
+        if (json?.data) {
+          setResolvedInvoice(json.data)
+          return json.data as ResolvedOrderInvoiceData
+        }
+      }
+      return null
+    } finally {
+      setGeneratingInvoice(false)
+    }
+  }
+
+  const activeInvoice: ResolvedOrderInvoiceData | null = useMemo(() => {
+    if (resolvedInvoice) return resolvedInvoice
+    if (!order) return null
+    return resolveOrderInvoiceData({
+      order,
+      metadata: null,
+      seller: buildSellerDetails(null, null),
+    })
+  }, [resolvedInvoice, order])
+
+  const handlePreviewInvoice = async () => {
+    let target = activeInvoice
+    if (!target?.invoiceNumber) {
+      target = (await handleGenerateInvoice()) || target
+    }
+    if (target) setShowInvoicePreview(true)
+  }
+
+  const handleDownloadInvoicePdf = async () => {
+    setDownloadingPdf(true)
+    try {
+      let target = activeInvoice
+      if (!target?.invoiceNumber) {
+        target = (await handleGenerateInvoice()) || target
+      }
+      if (target) await downloadInvoicePdf(target)
+    } finally {
+      setDownloadingPdf(false)
+    }
+  }
+
+  const handlePrintInvoice = async () => {
+    let target = activeInvoice
+    if (!target?.invoiceNumber) {
+      target = (await handleGenerateInvoice()) || target
+    }
+    if (target) {
+      setTimeout(() => printInvoiceSheet(target!), 80)
+    }
+  }
+
+  const handleCopyValue = (key: string, val: string) => {
+    if (!val || val === 'Not Available') return
+    navigator.clipboard?.writeText(val).catch(() => {})
+    setCopiedContactField(key)
+    setTimeout(() => setCopiedContactField(null), 1800)
   }
 
   const fetchAgentsAndPartners = async () => {
@@ -469,7 +577,42 @@ export default function AdminOrderDetailsPage() {
           <p className="text-sm text-muted-foreground font-medium">Placed on {new Date(order.placedAt).toLocaleString()}</p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <a
+            href="#customer-info-section"
+            className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-bold border border-border bg-background hover:bg-muted px-3.5 py-2.5 rounded-xl transition-colors"
+          >
+            <FaUser size={12} /> View Customer
+          </a>
+
+          <button
+            type="button"
+            onClick={handlePreviewInvoice}
+            disabled={generatingInvoice || loadingInvoiceMeta}
+            className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-bold border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/50 px-3.5 py-2.5 rounded-xl transition-colors cursor-pointer disabled:opacity-50"
+          >
+            <FaEye size={12} /> View Invoice
+          </button>
+
+          <button
+            type="button"
+            onClick={handleDownloadInvoicePdf}
+            disabled={downloadingPdf || generatingInvoice}
+            className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-bold bg-blue-600 hover:bg-blue-700 text-white px-4 py-2.5 rounded-xl transition-colors shadow-sm cursor-pointer disabled:opacity-50"
+          >
+            {downloadingPdf ? <FaSpinner size={12} className="animate-spin" /> : <FaDownload size={12} />}
+            Download PDF
+          </button>
+
+          <button
+            type="button"
+            onClick={handlePrintInvoice}
+            disabled={generatingInvoice}
+            className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-bold border border-border bg-background hover:bg-muted px-3.5 py-2.5 rounded-xl transition-colors cursor-pointer disabled:opacity-50"
+          >
+            <FaPrint size={12} /> Print
+          </button>
+
           {order.orderStatus !== 'CANCELLED' && order.orderStatus !== 'DELIVERED' && (
             <button
               onClick={() => {
@@ -478,7 +621,7 @@ export default function AdminOrderDetailsPage() {
                 }
               }}
               disabled={updatingStatus}
-              className="text-sm font-bold bg-destructive/10 text-destructive hover:bg-destructive/20 px-5 py-2.5 rounded-xl transition-colors disabled:opacity-50"
+              className="text-xs sm:text-sm font-bold bg-destructive/10 text-destructive hover:bg-destructive/20 px-4 py-2.5 rounded-xl transition-colors disabled:opacity-50"
             >
               Cancel Order
             </button>
@@ -486,14 +629,14 @@ export default function AdminOrderDetailsPage() {
 
           {order.orderStatus !== 'CANCELLED' && nextStep && (
             nextStep === 'OUT_FOR_DELIVERY' && order.deliveryType === 'HYPERLOCAL' && !order.deliveryPartnerInfo ? (
-              <div className="text-sm font-bold text-amber-700 bg-amber-100 dark:bg-amber-500/20 dark:text-amber-400 px-5 py-2.5 rounded-xl border border-amber-200 dark:border-amber-500/30 shadow-sm">
+              <div className="text-xs sm:text-sm font-bold text-amber-700 bg-amber-100 dark:bg-amber-500/20 dark:text-amber-400 px-4 py-2.5 rounded-xl border border-amber-200 dark:border-amber-500/30 shadow-sm">
                 Assign Delivery Partner to Dispatch
               </div>
             ) : (
               <button
                 onClick={() => handleUpdateStatus(nextStep!)}
                 disabled={updatingStatus}
-                className="text-sm font-bold bg-primary text-primary-foreground hover:bg-primary/90 px-6 py-2.5 rounded-xl transition-all shadow-sm disabled:opacity-50"
+                className="text-xs sm:text-sm font-bold bg-primary text-primary-foreground hover:bg-primary/90 px-5 py-2.5 rounded-xl transition-all shadow-sm disabled:opacity-50"
               >
                 {updatingStatus ? 'Updating...' : `Mark as ${nextStep.replace(/_/g, ' ')}`}
               </button>
@@ -609,14 +752,16 @@ export default function AdminOrderDetailsPage() {
         {/* MAIN COLUMN (65-70%) */}
         <div className="lg:col-span-2 space-y-8">
 
-          {/* Order Items */}
+          {/* Section 3: Ordered Products */}
           <div className="bg-white dark:bg-zinc-900 border border-border rounded-3xl overflow-hidden shadow-sm">
-            <div className="p-6 border-b border-border">
-              <h3 className="text-lg font-black tracking-tight flex items-center gap-2"><FaBox className="text-muted-foreground" /> Items in Order</h3>
+            <div className="p-6 border-b border-border flex items-center justify-between gap-2">
+              <h3 className="text-lg font-black tracking-tight flex items-center gap-2">
+                <FaBox className="text-blue-600" /> Ordered Products ({activeInvoice?.items.length || order.orderItems?.length || 0})
+              </h3>
             </div>
             <div className="divide-y divide-border">
-              {order.orderItems?.map(item => (
-                <div key={item.id} className="p-6 flex flex-col sm:flex-row gap-6 hover:bg-slate-50 dark:hover:bg-zinc-800/50 transition-colors">
+              {(activeInvoice?.items || []).map(item => (
+                <div key={item.id || item.serialNo} className="p-5 sm:p-6 flex flex-col sm:flex-row gap-5 hover:bg-slate-50 dark:hover:bg-zinc-800/50 transition-colors">
                   <div className="size-20 sm:size-24 bg-muted rounded-2xl flex items-center justify-center shrink-0 overflow-hidden">
                     {item.primaryImageUrl ? (
                       <img src={item.primaryImageUrl} alt={item.productName} className="object-cover w-full h-full" />
@@ -624,14 +769,32 @@ export default function AdminOrderDetailsPage() {
                       <FaBox className="text-muted-foreground text-2xl" />
                     )}
                   </div>
-                  <div className="flex-1 flex flex-col justify-between">
+                  <div className="flex-1 flex flex-col justify-between gap-3">
                     <div>
-                      <h4 className="font-bold text-base line-clamp-2">{item.productName}</h4>
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <h4 className="font-bold text-base line-clamp-2">{item.productName}</h4>
+                        <span className="font-mono text-[11px] font-bold px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-zinc-800 text-slate-700 dark:text-zinc-300">
+                          SKU: {item.sku || 'Not Available'}
+                        </span>
+                      </div>
                       <p className="text-sm text-muted-foreground mt-1">Variant: {item.variantName || 'Default'}</p>
                     </div>
-                    <div className="flex items-center justify-between mt-4">
-                      <div className="text-sm font-semibold text-muted-foreground bg-muted/50 px-3 py-1 rounded-lg">Qty: {item.qty}</div>
-                      <div className="font-black text-lg">{formatINR(item.subtotal || (item.price * item.qty))}</div>
+                    <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-border/50">
+                      <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-muted-foreground">
+                        <span className="bg-muted/60 px-2.5 py-1 rounded-lg">Qty: {item.qty}</span>
+                        <span className="bg-muted/60 px-2.5 py-1 rounded-lg">Unit: {formatINR(item.unitPrice)}</span>
+                        {item.discountAmount > 0 && (
+                          <span className="bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 px-2.5 py-1 rounded-lg">
+                            Discount: -{formatINR(item.discountAmount)}
+                          </span>
+                        )}
+                        {item.taxRatePercent != null && (
+                          <span className="bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 px-2.5 py-1 rounded-lg">
+                            GST: {item.taxRatePercent}% ({formatINR(item.taxAmount)})
+                          </span>
+                        )}
+                      </div>
+                      <div className="font-black text-lg">{formatINR(item.lineTotal)}</div>
                     </div>
                   </div>
                 </div>
@@ -639,54 +802,165 @@ export default function AdminOrderDetailsPage() {
             </div>
           </div>
 
-          {/* Payment Summary */}
+          {/* Section 5: Order Summary */}
           <div className="bg-white dark:bg-zinc-900 border border-border rounded-3xl overflow-hidden shadow-sm">
-            <div className="p-6 border-b border-border bg-slate-50 dark:bg-zinc-950/50">
-              <h3 className="text-lg font-black tracking-tight">Payment Summary</h3>
+            <div className="p-6 border-b border-border bg-slate-50 dark:bg-zinc-950/50 flex items-center justify-between">
+              <h3 className="text-lg font-black tracking-tight">Order Summary</h3>
+              {activeInvoice?.summary.pricesIncludeTax && (
+                <span className="text-[11px] font-bold text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/60 px-2.5 py-1 rounded-full">
+                  Tax-Inclusive Pricing
+                </span>
+              )}
             </div>
-            <div className="p-6 space-y-4 text-sm">
+            <div className="p-6 space-y-3.5 text-sm">
               <div className="flex justify-between items-center">
                 <span className="text-muted-foreground font-medium">Subtotal</span>
-                <span className="font-semibold text-base">{formatINR(order.orderItems?.reduce((acc, item) => acc + (item.subtotal || (item.price * item.qty)), 0) || 0)}</span>
+                <span className="font-semibold text-base">{formatINR(activeInvoice?.summary.subtotal ?? 0)}</span>
               </div>
-              <div className="flex justify-between items-center">
-                <span className="text-muted-foreground font-medium">Delivery Charge</span>
-                <span className="font-semibold text-base">{formatINR(order.deliveryCharge || 0)}</span>
-              </div>
-              <div className="flex justify-between items-center">
-                <span className="text-muted-foreground font-medium">Taxes (GST)</span>
-                <span className="font-semibold text-base">{formatINR(order.gstAmount || 0)}</span>
-              </div>
-              {(order.discountAmount ?? 0) > 0 && (
-                <div className="flex justify-between items-center text-emerald-600 bg-emerald-50 dark:bg-emerald-950/30 -mx-4 px-4 py-2 rounded-lg">
-                  <span className="font-bold">Discount Applied</span>
-                  <span className="font-bold">-{formatINR(order.discountAmount || 0)}</span>
+              {(activeInvoice?.summary.productDiscount ?? 0) > 0 && (
+                <div className="flex justify-between items-center text-emerald-600">
+                  <span className="font-medium">Product Discounts (MRP vs Selling Price)</span>
+                  <span className="font-bold">-{formatINR(activeInvoice?.summary.productDiscount ?? 0)}</span>
                 </div>
               )}
-              <hr className="border-border border-dashed my-4" />
+              {(activeInvoice?.summary.couponDiscount ?? 0) > 0 && (
+                <div className="flex justify-between items-center text-emerald-600 bg-emerald-50 dark:bg-emerald-950/30 -mx-4 px-4 py-2 rounded-lg">
+                  <span className="font-bold">
+                    Coupon Discount{activeInvoice?.summary.couponCode ? ` (${activeInvoice.summary.couponCode})` : ''}
+                  </span>
+                  <span className="font-bold">-{formatINR(activeInvoice?.summary.couponDiscount ?? 0)}</span>
+                </div>
+              )}
+              <div className="flex justify-between items-center">
+                <span className="text-muted-foreground font-medium">Delivery Charges</span>
+                <span className="font-semibold text-base">
+                  {(activeInvoice?.summary.deliveryCharge ?? 0) > 0
+                    ? formatINR(activeInvoice!.summary.deliveryCharge)
+                    : 'FREE (₹0)'}
+                </span>
+              </div>
+              <div className="flex justify-between items-center">
+                <span className="text-muted-foreground font-medium">Taxable Amount</span>
+                <span className="font-semibold text-base">{formatINR(activeInvoice?.summary.taxableAmount ?? 0)}</span>
+              </div>
+              {activeInvoice?.summary.taxMode === 'INTRA_STATE' ? (
+                <>
+                  <div className="flex justify-between items-center">
+                    <span className="text-muted-foreground font-medium">
+                      CGST{activeInvoice.summary.effectiveTaxPercent ? ` (${Number((activeInvoice.summary.effectiveTaxPercent / 2).toFixed(2))}%)` : ''}
+                    </span>
+                    <span className="font-semibold text-base">{formatINR(activeInvoice.summary.cgstAmount)}</span>
+                  </div>
+                  <div className="flex justify-between items-center">
+                    <span className="text-muted-foreground font-medium">
+                      SGST{activeInvoice.summary.effectiveTaxPercent ? ` (${Number((activeInvoice.summary.effectiveTaxPercent / 2).toFixed(2))}%)` : ''}
+                    </span>
+                    <span className="font-semibold text-base">{formatINR(activeInvoice.summary.sgstAmount)}</span>
+                  </div>
+                </>
+              ) : activeInvoice?.summary.taxMode === 'INTER_STATE' ? (
+                <div className="flex justify-between items-center">
+                  <span className="text-muted-foreground font-medium">
+                    IGST{activeInvoice.summary.effectiveTaxPercent ? ` (${activeInvoice.summary.effectiveTaxPercent}%)` : ''}
+                  </span>
+                  <span className="font-semibold text-base">{formatINR(activeInvoice.summary.igstAmount)}</span>
+                </div>
+              ) : (
+                <div className="flex justify-between items-center">
+                  <span className="text-muted-foreground font-medium">Taxes (GST)</span>
+                  <span className="font-semibold text-base">{formatINR(activeInvoice?.summary.totalTax ?? order.gstAmount ?? 0)}</span>
+                </div>
+              )}
+              <hr className="border-border border-dashed my-3" />
               <div className="flex justify-between items-center">
                 <span className="font-black text-xl tracking-tight">Grand Total</span>
-                <span className="font-black text-3xl text-primary">{formatINR(order.totalAmount)}</span>
+                <span className="font-black text-3xl text-blue-600 dark:text-blue-400">{formatINR(order.totalAmount)}</span>
+              </div>
+              <div className="flex justify-between items-center text-xs pt-2 text-muted-foreground">
+                <span>Amount Paid: <strong className="text-foreground">{formatINR(activeInvoice?.summary.amountPaid ?? 0)}</strong></span>
+                <span>Balance Due: <strong className={activeInvoice?.summary.balanceDue ? 'text-orange-600' : 'text-foreground'}>{formatINR(activeInvoice?.summary.balanceDue ?? 0)}</strong></span>
               </div>
             </div>
           </div>
 
-          {/* Invoice */}
-          <div className="bg-white dark:bg-zinc-900 border border-border rounded-3xl p-6 shadow-sm">
-            <h3 className="text-lg font-black tracking-tight mb-4 flex items-center gap-2"><FaFileInvoice className="text-indigo-500" /> Invoice</h3>
-            {order.invoiceNumber ? (
-              <div className="flex items-center justify-between p-4 bg-slate-50 dark:bg-zinc-800/50 rounded-2xl border border-border">
+          {/* Section 6: Invoice */}
+          <div className="bg-white dark:bg-zinc-900 border border-border rounded-3xl p-6 shadow-sm space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-lg font-black tracking-tight flex items-center gap-2">
+                <FaFileInvoice className="text-blue-600" /> Invoice ({activeInvoice?.invoiceTitle || 'INVOICE'})
+              </h3>
+              {activeInvoice?.invoiceNumber && (
+                <span className="font-mono text-xs font-bold px-3 py-1 rounded-full bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800">
+                  {activeInvoice.invoiceNumber}
+                </span>
+              )}
+            </div>
+
+            {loadingInvoiceMeta ? (
+              <div className="p-6 rounded-2xl bg-slate-50 dark:bg-zinc-800/50 border border-border text-center text-sm text-muted-foreground">
+                Loading invoice details...
+              </div>
+            ) : activeInvoice?.invoiceNumber ? (
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 bg-slate-50 dark:bg-zinc-800/50 rounded-2xl border border-border">
                 <div>
-                  <p className="text-sm font-bold text-muted-foreground uppercase tracking-wider mb-1">Invoice Number</p>
-                  <p className="font-mono font-bold">{order.invoiceNumber}</p>
+                  <p className="text-xs font-bold text-muted-foreground uppercase tracking-wider mb-1">
+                    Assigned Invoice Number
+                  </p>
+                  <p className="font-mono font-black text-lg text-foreground">{activeInvoice.invoiceNumber}</p>
+                  <p className="text-xs text-muted-foreground mt-0.5">
+                    Issued Date:{' '}
+                    {activeInvoice.invoiceDate
+                      ? new Date(activeInvoice.invoiceDate).toLocaleDateString('en-IN', {
+                          day: '2-digit',
+                          month: 'short',
+                          year: 'numeric',
+                        })
+                      : 'Not Available'}
+                  </p>
                 </div>
-                <button className="bg-indigo-600 text-white hover:bg-indigo-700 px-6 py-2.5 rounded-xl font-bold text-sm shadow-sm transition-colors">
-                  Download PDF
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handlePreviewInvoice}
+                    className="inline-flex items-center gap-1.5 border border-border bg-background hover:bg-muted px-4 py-2.5 rounded-xl font-bold text-xs sm:text-sm transition-colors cursor-pointer"
+                  >
+                    <FaEye size={13} /> View Invoice
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handlePrintInvoice}
+                    className="inline-flex items-center gap-1.5 border border-border bg-background hover:bg-muted px-4 py-2.5 rounded-xl font-bold text-xs sm:text-sm transition-colors cursor-pointer"
+                  >
+                    <FaPrint size={13} /> Print Invoice
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleDownloadInvoicePdf}
+                    disabled={downloadingPdf}
+                    className="inline-flex items-center gap-1.5 bg-blue-600 text-white hover:bg-blue-700 px-5 py-2.5 rounded-xl font-bold text-xs sm:text-sm shadow-sm transition-colors disabled:opacity-50 cursor-pointer"
+                  >
+                    {downloadingPdf ? <FaSpinner size={13} className="animate-spin" /> : <FaDownload size={13} />}
+                    {downloadingPdf ? 'Generating...' : 'Download Invoice PDF'}
+                  </button>
+                </div>
               </div>
             ) : (
-              <div className="p-6 bg-slate-50 dark:bg-zinc-800/50 rounded-2xl border border-border border-dashed text-center">
-                <p className="text-sm font-medium text-muted-foreground">Invoice will be generated upon confirmation.</p>
+              <div className="p-5 bg-slate-50 dark:bg-zinc-800/50 rounded-2xl border border-border border-dashed flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div>
+                  <p className="text-sm font-bold text-foreground">No Invoice Assigned Yet</p>
+                  <p className="text-xs text-muted-foreground mt-0.5">
+                    Generate a sequential EMI Store invoice safely using this order&apos;s saved information.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleGenerateInvoice}
+                  disabled={generatingInvoice}
+                  className="inline-flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-700 text-white px-5 py-2.5 rounded-xl font-bold text-sm shadow-sm transition-colors disabled:opacity-50 cursor-pointer shrink-0"
+                >
+                  {generatingInvoice ? <FaSpinner size={13} className="animate-spin" /> : <FaFileInvoice size={13} />}
+                  {generatingInvoice ? 'Generating...' : 'Generate Invoice'}
+                </button>
               </div>
             )}
           </div>
@@ -1094,10 +1368,90 @@ export default function AdminOrderDetailsPage() {
             </div>
           )}
 
-          {/* Payment Info */}
+          {/* Section 1: Customer Information */}
+          <div id="customer-info-section" className="bg-white dark:bg-zinc-900 border border-border p-6 rounded-3xl shadow-sm">
+            <h4 className="font-black text-base tracking-tight flex items-center gap-2 mb-5">
+              <FaUser className="text-blue-600" /> Customer Information
+            </h4>
+            <div className="space-y-3.5 text-sm">
+              <div className="bg-slate-50 dark:bg-zinc-800/80 p-3.5 rounded-2xl">
+                <p className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider mb-1">Customer Full Name</p>
+                <p className="font-black text-base text-foreground break-words">
+                  {activeInvoice?.customer.fullName || 'Not Available'}
+                </p>
+              </div>
+
+              <div className="bg-slate-50 dark:bg-zinc-800/80 p-3.5 rounded-2xl flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider mb-1">Mobile Number</p>
+                  {activeInvoice?.customer.mobile ? (
+                    <a
+                      href={`tel:${activeInvoice.customer.mobile}`}
+                      className="inline-flex items-center gap-1.5 font-mono font-bold text-blue-600 dark:text-blue-400 hover:underline break-all"
+                    >
+                      <FaPhone size={11} />
+                      <span>{activeInvoice.customer.mobile}</span>
+                    </a>
+                  ) : (
+                    <p className="font-semibold text-muted-foreground">Not Available</p>
+                  )}
+                </div>
+                {activeInvoice?.customer.mobile && (
+                  <button
+                    type="button"
+                    onClick={() => handleCopyValue('mobile', activeInvoice.customer.mobile)}
+                    className="shrink-0 p-2 rounded-lg hover:bg-background text-muted-foreground hover:text-foreground transition-colors"
+                    title="Copy mobile number"
+                  >
+                    {copiedContactField === 'mobile' ? <FaCircleCheck size={13} className="text-emerald-600" /> : <FaCopy size={12} />}
+                  </button>
+                )}
+              </div>
+
+              <div className="bg-slate-50 dark:bg-zinc-800/80 p-3.5 rounded-2xl flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider mb-1">Email Address</p>
+                  {activeInvoice?.customer.email ? (
+                    <a
+                      href={`mailto:${activeInvoice.customer.email}`}
+                      className="inline-flex items-center gap-1.5 font-semibold text-blue-600 dark:text-blue-400 hover:underline break-all"
+                    >
+                      <FaEnvelope size={11} className="shrink-0" />
+                      <span>{activeInvoice.customer.email}</span>
+                    </a>
+                  ) : (
+                    <p className="font-semibold text-muted-foreground">Not Available</p>
+                  )}
+                </div>
+                {activeInvoice?.customer.email && (
+                  <button
+                    type="button"
+                    onClick={() => handleCopyValue('email', activeInvoice.customer.email)}
+                    className="shrink-0 p-2 rounded-lg hover:bg-background text-muted-foreground hover:text-foreground transition-colors"
+                    title="Copy email address"
+                  >
+                    {copiedContactField === 'email' ? <FaCircleCheck size={13} className="text-emerald-600" /> : <FaCopy size={12} />}
+                  </button>
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5 pt-1 text-xs">
+                <div className="bg-slate-50 dark:bg-zinc-800/80 p-3 rounded-xl">
+                  <p className="text-[10px] font-bold text-muted-foreground uppercase">Order ID</p>
+                  <p className="font-mono font-bold text-foreground mt-0.5 break-all">{order.orderNumber}</p>
+                </div>
+                <div className="bg-slate-50 dark:bg-zinc-800/80 p-3 rounded-xl">
+                  <p className="text-[10px] font-bold text-muted-foreground uppercase">Order Status</p>
+                  <p className="font-bold text-foreground mt-0.5">{order.orderStatus.replace(/_/g, ' ')}</p>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Section 4: Payment Info */}
           <div className="bg-white dark:bg-zinc-900 border border-border p-6 rounded-3xl shadow-sm">
-            <h4 className="font-black text-base tracking-tight flex items-center gap-2 mb-6"><FaWallet className="text-primary" /> Payment Info</h4>
-            <div className="space-y-5">
+            <h4 className="font-black text-base tracking-tight flex items-center gap-2 mb-5"><FaWallet className="text-blue-600" /> Payment Information</h4>
+            <div className="space-y-4">
               <div>
                 <p className="text-xs font-bold text-muted-foreground uppercase tracking-wider mb-1.5">Method</p>
                 <p className="font-bold text-sm bg-slate-50 dark:bg-zinc-800 px-3 py-2 rounded-lg">{order.paymentMethod === 'COD' ? 'Cash on Delivery' : 'Online Payment'}</p>
@@ -1112,12 +1466,16 @@ export default function AdminOrderDetailsPage() {
                   {order.paymentStatus}
                 </span>
               </div>
-              {order.txnId && (
-                <div>
-                  <p className="text-xs font-bold text-muted-foreground uppercase tracking-wider mb-1.5">Transaction ID</p>
-                  <p className="font-mono text-sm break-all bg-slate-50 dark:bg-zinc-800 p-2.5 rounded-lg font-medium">{order.txnId}</p>
-                </div>
-              )}
+              <div>
+                <p className="text-xs font-bold text-muted-foreground uppercase tracking-wider mb-1.5">Transaction ID</p>
+                <p className="font-mono text-sm break-all bg-slate-50 dark:bg-zinc-800 p-2.5 rounded-lg font-medium">{order.txnId || 'Not Available'}</p>
+              </div>
+              <div>
+                <p className="text-xs font-bold text-muted-foreground uppercase tracking-wider mb-1.5">Payment Date</p>
+                <p className="text-sm font-semibold bg-slate-50 dark:bg-zinc-800 px-3 py-2 rounded-lg">
+                  {order.paidAt ? new Date(order.paidAt).toLocaleString('en-IN') : 'Not Available'}
+                </p>
+              </div>
             </div>
           </div>
 
@@ -1177,19 +1535,91 @@ export default function AdminOrderDetailsPage() {
             )}
           </div>
 
-          {/* Customer Address */}
+          {/* Section 2: Complete Delivery Address */}
           <div className="bg-white dark:bg-zinc-900 border border-border p-6 rounded-3xl shadow-sm">
-            <h4 className="font-black text-base tracking-tight flex items-center gap-2 mb-6"><FaMapPin className="text-rose-500" /> Delivery Address</h4>
-            <div className="bg-slate-50 dark:bg-zinc-800 p-4 rounded-2xl space-y-1">
-              <p className="font-black text-sm text-foreground mb-2">{order.address?.label || 'Delivery Address'}</p>
-              <p className="text-sm text-muted-foreground font-medium leading-relaxed">{order.address?.addressLine}</p>
-              <p className="text-sm text-muted-foreground font-medium leading-relaxed">{order.address?.city}, {order.address?.state}</p>
-              <p className="text-sm font-mono font-bold text-foreground mt-2 pt-2 border-t border-border/50">{order.address?.pincode}</p>
+            <h4 className="font-black text-base tracking-tight flex items-center gap-2 mb-5">
+              <FaMapPin className="text-rose-500" /> Delivery Address
+            </h4>
+            <div className="bg-slate-50 dark:bg-zinc-800/80 p-4 rounded-2xl space-y-3 text-sm">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-black text-xs uppercase tracking-wider px-2.5 py-1 rounded-lg bg-white dark:bg-zinc-900 border border-border">
+                  {activeInvoice?.shippingAddress.label || order.address?.label || 'Address'}
+                </span>
+              </div>
+
+              <div>
+                <p className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider">Complete Delivery Address</p>
+                <p className="font-semibold text-foreground mt-0.5 leading-relaxed break-words">
+                  {activeInvoice ? (formatCompleteAddress(activeInvoice.shippingAddress) || 'Not Available') : (order.address?.addressLine || 'Not Available')}
+                </p>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5 pt-2 border-t border-border/60 text-xs">
+                <div>
+                  <p className="text-[10px] font-bold text-muted-foreground uppercase">House / Flat No.</p>
+                  <p className="font-semibold text-foreground mt-0.5 break-words">
+                    {activeInvoice?.shippingAddress.houseNumber || 'Not Available'}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[10px] font-bold text-muted-foreground uppercase">Street / Area</p>
+                  <p className="font-semibold text-foreground mt-0.5 break-words">
+                    {activeInvoice?.shippingAddress.streetArea || 'Not Available'}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[10px] font-bold text-muted-foreground uppercase">City</p>
+                  <p className="font-semibold text-foreground mt-0.5">
+                    {activeInvoice?.shippingAddress.city || order.address?.city || 'Not Available'}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[10px] font-bold text-muted-foreground uppercase">State</p>
+                  <p className="font-semibold text-foreground mt-0.5">
+                    {activeInvoice?.shippingAddress.state || order.address?.state || 'Not Available'}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[10px] font-bold text-muted-foreground uppercase">PIN Code</p>
+                  <p className="font-mono font-bold text-foreground mt-0.5">
+                    {activeInvoice?.shippingAddress.pincode || order.address?.pincode || 'Not Available'}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[10px] font-bold text-muted-foreground uppercase">Landmark</p>
+                  <p className="font-semibold text-foreground mt-0.5 break-words">
+                    {activeInvoice?.shippingAddress.landmark || 'Not Available'}
+                  </p>
+                </div>
+              </div>
+
+              {activeInvoice && !isSameBillingAsShipping(activeInvoice.shippingAddress, activeInvoice.billingAddress) && (
+                <div className="pt-2.5 border-t border-border/60">
+                  <p className="text-[10px] font-bold text-blue-600 uppercase tracking-wider">Billing Address</p>
+                  <p className="text-xs font-semibold text-foreground mt-0.5 break-words">
+                    {formatCompleteAddress(activeInvoice.billingAddress)}
+                  </p>
+                </div>
+              )}
             </div>
           </div>
 
         </div>
       </div>
+
+      {/* Off-screen Printable Sheet for instant Print */}
+      {activeInvoice && (
+        <div className="hidden" aria-hidden="true">
+          <InvoiceDocumentSheet invoice={activeInvoice} />
+        </div>
+      )}
+
+      {/* Interactive A4 Preview Modal */}
+      <InvoicePreviewModal
+        open={showInvoicePreview}
+        onClose={() => setShowInvoicePreview(false)}
+        invoice={activeInvoice}
+      />
     </div>
   )
 }

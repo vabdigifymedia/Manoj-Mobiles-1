@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
+import Cookies from 'js-cookie'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
   FaCircleCheck,
@@ -15,30 +16,47 @@ import {
   FaTrashCan,
   FaLocationCrosshairs,
   FaMapLocationDot,
+  FaUser,
 } from 'react-icons/fa6'
 import { useStore } from '@/components/store-provider'
 import { useAuth } from '@/lib/auth-context'
 import { apiClient, formatINR } from '@/lib/apiClient'
 import type { AddressResponseDTO } from '@/lib/types'
+import { buildCombinedAddressLine, type StoredAddressProfile } from '@/lib/invoiceCalculator'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog'
 
 export default function CheckoutPage() {
   const router = useRouter()
   const { cart, showToast } = useStore()
-  const { isAuthenticated, loading: authLoading } = useAuth()
+  const { isAuthenticated, user, loading: authLoading } = useAuth()
 
   const [addresses, setAddresses] = useState<AddressResponseDTO[]>([])
+  const [addressProfiles, setAddressProfiles] = useState<Record<string, StoredAddressProfile>>({})
   const [selectedAddressId, setSelectedAddressId] = useState<string>('')
   const [showAddressModal, setShowAddressModal] = useState(false)
   const [editingAddressId, setEditingAddressId] = useState<string | null>(null)
   const [paymentMethod, setPaymentMethod] = useState<'ONLINE'>('ONLINE')
 
-  // Checkout flow state (1: Address, 2: Payment)
+  // Checkout flow state (1: Customer & Address, 2: Payment)
   const [currentStep, setCurrentStep] = useState<1 | 2>(1)
 
-  // New/edit address form state
+  // Customer contact fields (captured & saved with order)
+  const [customerName, setCustomerName] = useState('')
+  const [customerPhone, setCustomerPhone] = useState('')
+  const [customerEmail, setCustomerEmail] = useState('')
+
+  // Billing address (same as delivery by default, optional separate billing address)
+  const [billingSameAsShipping, setBillingSameAsShipping] = useState(true)
+  const [billingAddressLine, setBillingAddressLine] = useState('')
+  const [billingCity, setBillingCity] = useState('')
+  const [billingState, setBillingState] = useState('')
+  const [billingPincode, setBillingPincode] = useState('')
+
+  // New/edit structured address form state
   const [label, setLabel] = useState('Home')
-  const [addressLine, setAddressLine] = useState('')
+  const [houseNumber, setHouseNumber] = useState('')
+  const [streetArea, setStreetArea] = useState('')
+  const [landmark, setLandmark] = useState('')
   const [city, setCity] = useState('')
   const [state, setState] = useState('')
   const [pincode, setPincode] = useState('')
@@ -86,17 +104,44 @@ export default function CheckoutPage() {
   useEffect(() => {
     if (isAuthenticated) {
       apiClient
-        .getUserAddresses()
+        .getUserProfile()
         .then((res) => {
+          const profile = res.data?.data
+          if (profile) {
+            setCustomerName(prev => prev || profile.name || user?.name || '')
+            setCustomerPhone(prev => prev || profile.phone || '')
+            setCustomerEmail(prev => prev || profile.email || '')
+          }
+        })
+        .catch(() => {
+          if (user?.name) setCustomerName(prev => prev || user.name)
+        })
+
+      apiClient
+        .getUserAddresses()
+        .then(async (res) => {
           const list = res.data.data.content || []
           setAddresses(list)
           const def = list.find((a) => a.isDefault) || list[0]
           if (def) setSelectedAddressId(def.id)
           else setShowAddressModal(true)
+
+          const ids = list.map(a => a.id).filter(Boolean)
+          if (ids.length > 0) {
+            const token = Cookies.get('accessToken')
+            const metaRes = await fetch(
+              `/api/orders/address-meta?addressIds=${encodeURIComponent(ids.join(','))}`,
+              { headers: token ? { Authorization: `Bearer ${token}` } : {} }
+            ).catch(() => null)
+            if (metaRes?.ok) {
+              const json = await metaRes.json()
+              if (json?.data) setAddressProfiles(json.data)
+            }
+          }
         })
         .catch(() => {})
     }
-  }, [isAuthenticated])
+  }, [isAuthenticated, user?.name])
 
   const subtotal =
     cart?.cartTotal ||
@@ -126,16 +171,22 @@ export default function CheckoutPage() {
 
   const handleSaveAddress = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!addressLine || !city || !state || !pincode) return
+    const combinedAddressLine = buildCombinedAddressLine({ houseNumber, streetArea, landmark })
+    if (!combinedAddressLine || !city || !state || !pincode) {
+      showToast({ message: 'Please enter House/Flat No., Street/Area, City, State and PIN Code', type: 'error' })
+      return
+    }
     setCreatingAddress(true)
     try {
       const effectiveLat = lat != null ? Number(lat) : 28.5355
       const effectiveLng = lng != null ? Number(lng) : 77.3910
+      const token = Cookies.get('accessToken')
 
+      let savedAddr: AddressResponseDTO
       if (editingAddressId) {
         const res = await apiClient.updateAddress(editingAddressId, {
           label,
-          addressLine,
+          addressLine: combinedAddressLine,
           city,
           state,
           pincode,
@@ -145,12 +196,13 @@ export default function CheckoutPage() {
           longitude: effectiveLng,
           isDefault: addresses.find((a) => a.id === editingAddressId)?.isDefault || false,
         })
-        setAddresses((prev) => prev.map((a) => (a.id === editingAddressId ? res.data.data : a)))
+        savedAddr = res.data.data
+        setAddresses((prev) => prev.map((a) => (a.id === editingAddressId ? savedAddr : a)))
         showToast({ message: 'Address updated', type: 'success' })
       } else {
         const res = await apiClient.createAddress({
           label,
-          addressLine,
+          addressLine: combinedAddressLine,
           city,
           state,
           pincode,
@@ -160,16 +212,49 @@ export default function CheckoutPage() {
           longitude: effectiveLng,
           isDefault: addresses.length === 0,
         })
-        const newAddr = res.data.data
-        setAddresses((prev) => [...prev, newAddr])
-        setSelectedAddressId(newAddr.id)
+        savedAddr = res.data.data
+        setAddresses((prev) => [...prev, savedAddr])
+        setSelectedAddressId(savedAddr.id)
         showToast({ message: 'Address saved', type: 'success' })
-        if (currentStep === 1) setCurrentStep(2)
       }
+
+      if (savedAddr?.id) {
+        const metaPayload = {
+          addressId: savedAddr.id,
+          label,
+          fullName: customerName.trim(),
+          mobile: customerPhone.trim(),
+          email: customerEmail.trim(),
+          houseNumber: houseNumber.trim(),
+          streetArea: streetArea.trim(),
+          landmark: landmark.trim(),
+          addressLine: combinedAddressLine,
+          city: city.trim(),
+          state: state.trim(),
+          pincode: pincode.trim(),
+          lat: effectiveLat,
+          lng: effectiveLng,
+        }
+        setAddressProfiles(prev => ({
+          ...prev,
+          [savedAddr.id]: { ...metaPayload, updatedAt: new Date().toISOString() },
+        }))
+        await fetch('/api/orders/address-meta', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+          body: JSON.stringify(metaPayload),
+        }).catch(() => {})
+      }
+
       setShowAddressModal(false)
       setEditingAddressId(null)
       setLabel('Home')
-      setAddressLine('')
+      setHouseNumber('')
+      setStreetArea('')
+      setLandmark('')
       setCity('')
       setState('')
       setPincode('')
@@ -185,7 +270,9 @@ export default function CheckoutPage() {
   const openNewAddress = () => {
     setEditingAddressId(null)
     setLabel('Home')
-    setAddressLine('')
+    setHouseNumber('')
+    setStreetArea('')
+    setLandmark('')
     setCity('')
     setState('')
     setPincode('')
@@ -196,9 +283,21 @@ export default function CheckoutPage() {
 
   const openEditAddress = (addr: AddressResponseDTO, e: React.MouseEvent) => {
     e.stopPropagation()
+    const profile = addressProfiles[addr.id]
     setEditingAddressId(addr.id)
     setLabel(addr.label)
-    setAddressLine(addr.addressLine)
+    if (profile?.houseNumber || profile?.streetArea) {
+      setHouseNumber(profile.houseNumber || '')
+      setStreetArea(profile.streetArea || '')
+      setLandmark(profile.landmark || '')
+    } else {
+      const cleanLine = (addr.addressLine || '').replace(/,\s*Landmark:\s*([^,]+)$/i, '')
+      const landmarkMatch = (addr.addressLine || '').match(/(?:Landmark\s*:\s*|Near\s+)([^,]+)$/i)
+      const parts = cleanLine.split(',').map(s => s.trim()).filter(Boolean)
+      setHouseNumber(parts[0] || cleanLine)
+      setStreetArea(parts.slice(1).join(', ') || '')
+      setLandmark(landmarkMatch?.[1]?.trim() || '')
+    }
     setCity(addr.city)
     setState(addr.state)
     setPincode(addr.pincode)
@@ -220,12 +319,43 @@ export default function CheckoutPage() {
     }
   }
 
-  const handlePlaceOrder = async () => {
-    if (!selectedAddressId) {
-      showToast({ message: 'Please select or add a shipping address', type: 'error' })
+  const validateCustomerAndAddressStep = (): boolean => {
+    const cleanPhone = customerPhone.replace(/\D/g, '')
+    if (!customerName.trim()) {
+      showToast({ message: 'Please enter customer full name', type: 'error' })
       setCurrentStep(1)
-      return
+      return false
     }
+    if (cleanPhone.length < 10) {
+      showToast({ message: 'Please enter a valid 10-digit mobile number', type: 'error' })
+      setCurrentStep(1)
+      return false
+    }
+    if (!customerEmail.trim() || !customerEmail.includes('@')) {
+      showToast({ message: 'Please enter a valid email address', type: 'error' })
+      setCurrentStep(1)
+      return false
+    }
+    if (!selectedAddressId) {
+      showToast({ message: 'Please select or add a delivery address', type: 'error' })
+      setCurrentStep(1)
+      return false
+    }
+    if (!billingSameAsShipping) {
+      if (!billingAddressLine.trim() || !billingCity.trim() || !billingState.trim() || billingPincode.trim().length < 6) {
+        showToast({ message: 'Please complete the billing address details', type: 'error' })
+        setCurrentStep(1)
+        return false
+      }
+    }
+    return true
+  }
+
+  const handlePlaceOrder = async () => {
+    if (!validateCustomerAndAddressStep()) return
+
+    const chosenAddress = addresses.find(a => a.id === selectedAddressId)
+    const chosenProfile = chosenAddress ? addressProfiles[chosenAddress.id] : undefined
 
     setPlacingOrder(true)
     let redirectingToGateway = false
@@ -240,7 +370,75 @@ export default function CheckoutPage() {
       if (order?.id) {
         sessionStorage.setItem('pendingPaymentOrderId', order.id)
         sessionStorage.removeItem('lastOrderId')
+
+        const itemMeta: Record<string, { variantId: string; sku?: string }> = {}
+        for (const cItem of cart?.items || []) {
+          if (cItem.variantId) {
+            itemMeta[cItem.variantId] = {
+              variantId: cItem.variantId,
+              sku: cItem.sku || undefined,
+            }
+          }
+        }
+
+        const orderRecordPayload = {
+          orderId: order.id,
+          orderNumber: order.orderNumber,
+          addressId: selectedAddressId,
+          customer: {
+            fullName: customerName.trim(),
+            mobile: customerPhone.trim(),
+            email: customerEmail.trim(),
+          },
+          shippingAddress: {
+            label: chosenAddress?.label || chosenProfile?.label || 'Delivery Address',
+            houseNumber: chosenProfile?.houseNumber || '',
+            streetArea: chosenProfile?.streetArea || '',
+            landmark: chosenProfile?.landmark || '',
+            addressLine: chosenProfile?.addressLine || chosenAddress?.addressLine || '',
+            city: chosenAddress?.city || '',
+            state: chosenAddress?.state || '',
+            pincode: chosenAddress?.pincode || '',
+            lat: chosenAddress?.lat,
+            lng: chosenAddress?.lng,
+          },
+          billingAddress: billingSameAsShipping
+            ? {
+                sameAsShipping: true,
+                addressLine: chosenProfile?.addressLine || chosenAddress?.addressLine || '',
+                city: chosenAddress?.city || '',
+                state: chosenAddress?.state || '',
+                pincode: chosenAddress?.pincode || '',
+              }
+            : {
+                sameAsShipping: false,
+                fullName: customerName.trim(),
+                mobile: customerPhone.trim(),
+                email: customerEmail.trim(),
+                addressLine: billingAddressLine.trim(),
+                city: billingCity.trim(),
+                state: billingState.trim(),
+                pincode: billingPincode.trim(),
+              },
+          itemMeta,
+        }
+
+        try {
+          sessionStorage.setItem(`pendingOrderMeta_${order.id}`, JSON.stringify(orderRecordPayload))
+        } catch {}
+
+        const token = Cookies.get('accessToken')
+        await fetch('/api/orders/record', {
+          method: 'POST',
+          keepalive: true,
+          headers: {
+            'Content-Type': 'application/json',
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+          body: JSON.stringify(orderRecordPayload),
+        }).catch(() => {})
       }
+
       if (order?.paymentUrl) {
         redirectingToGateway = true
         showToast({ message: 'Redirecting to Pine Labs secure payment...', type: 'info' })
@@ -337,7 +535,56 @@ export default function CheckoutPage() {
                   exit={{ height: 0, opacity: 0 }}
                   className="overflow-hidden"
                 >
-                  <div className="px-6 pb-6 pt-2">
+                  <div className="px-6 pb-6 pt-2 space-y-6">
+                    {/* Customer Contact Details */}
+                    <div className="rounded-2xl border border-border bg-muted/20 p-4 sm:p-5 space-y-4">
+                      <div className="flex items-center gap-2 text-sm font-black text-foreground">
+                        <FaUser size={13} className="text-primary" />
+                        <span>Customer Contact Details</span>
+                      </div>
+                      <div className="grid gap-3 sm:grid-cols-3">
+                        <div className="space-y-1">
+                          <label className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider">
+                            Full Name <span className="text-destructive">*</span>
+                          </label>
+                          <input
+                            type="text"
+                            value={customerName}
+                            onChange={(e) => setCustomerName(e.target.value)}
+                            placeholder="Customer full name"
+                            required
+                            className="w-full rounded-xl border border-border bg-background px-3.5 py-2.5 text-sm font-semibold outline-none focus:border-primary focus:ring-1 focus:ring-primary"
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <label className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider">
+                            Mobile Number <span className="text-destructive">*</span>
+                          </label>
+                          <input
+                            type="tel"
+                            value={customerPhone}
+                            onChange={(e) => setCustomerPhone(e.target.value.replace(/[^0-9+\-\s]/g, ''))}
+                            placeholder="+91 98765 43210"
+                            required
+                            className="w-full rounded-xl border border-border bg-background px-3.5 py-2.5 text-sm font-semibold outline-none focus:border-primary focus:ring-1 focus:ring-primary"
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <label className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider">
+                            Email Address <span className="text-destructive">*</span>
+                          </label>
+                          <input
+                            type="email"
+                            value={customerEmail}
+                            onChange={(e) => setCustomerEmail(e.target.value)}
+                            placeholder="you@example.com"
+                            required
+                            className="w-full rounded-xl border border-border bg-background px-3.5 py-2.5 text-sm font-semibold outline-none focus:border-primary focus:ring-1 focus:ring-primary"
+                          />
+                        </div>
+                      </div>
+                    </div>
+
                     {addresses.length === 0 ? (
                       <div className="text-center py-8 rounded-2xl border-2 border-dashed border-border bg-muted/30">
                         <p className="text-muted-foreground mb-4">No saved addresses found.</p>
@@ -426,15 +673,82 @@ export default function CheckoutPage() {
                       </div>
                     )}
 
+                    {/* Billing Address Option */}
+                    <div className="rounded-2xl border border-border bg-muted/15 p-4 space-y-3">
+                      <label className="flex items-center gap-2.5 text-sm font-bold text-foreground cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={billingSameAsShipping}
+                          onChange={(e) => setBillingSameAsShipping(e.target.checked)}
+                          className="size-4 rounded accent-primary cursor-pointer"
+                        />
+                        <span>Billing address is the same as delivery address</span>
+                      </label>
+
+                      {!billingSameAsShipping && (
+                        <div className="grid gap-3 pt-2 sm:grid-cols-2 border-t border-border/60">
+                          <div className="sm:col-span-2 space-y-1">
+                            <label className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider">
+                              Billing Street / Address
+                            </label>
+                            <input
+                              type="text"
+                              value={billingAddressLine}
+                              onChange={(e) => setBillingAddressLine(e.target.value)}
+                              placeholder="House/Office No, Building, Street, Area"
+                              className="w-full rounded-xl border border-border bg-background px-3.5 py-2.5 text-sm font-semibold outline-none focus:border-primary"
+                            />
+                          </div>
+                          <div className="space-y-1">
+                            <label className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider">
+                              Billing City
+                            </label>
+                            <input
+                              type="text"
+                              value={billingCity}
+                              onChange={(e) => setBillingCity(e.target.value)}
+                              placeholder="City"
+                              className="w-full rounded-xl border border-border bg-background px-3.5 py-2.5 text-sm font-semibold outline-none focus:border-primary"
+                            />
+                          </div>
+                          <div className="space-y-1">
+                            <label className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider">
+                              Billing State
+                            </label>
+                            <input
+                              type="text"
+                              value={billingState}
+                              onChange={(e) => setBillingState(e.target.value)}
+                              placeholder="State"
+                              className="w-full rounded-xl border border-border bg-background px-3.5 py-2.5 text-sm font-semibold outline-none focus:border-primary"
+                            />
+                          </div>
+                          <div className="space-y-1">
+                            <label className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider">
+                              Billing PIN Code
+                            </label>
+                            <input
+                              type="text"
+                              maxLength={6}
+                              value={billingPincode}
+                              onChange={(e) => setBillingPincode(e.target.value.replace(/\D/g, ''))}
+                              placeholder="6-digit PIN"
+                              className="w-full rounded-xl border border-border bg-background px-3.5 py-2.5 text-sm font-semibold outline-none focus:border-primary"
+                            />
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
                     {addresses.length > 0 && (
-                      <div className="mt-8 flex justify-end border-t border-border pt-6">
+                      <div className="mt-6 flex justify-end border-t border-border pt-6">
                         <button
                           type="button"
-                          onClick={() =>
-                            selectedAddressId
-                              ? setCurrentStep(2)
-                              : showToast({ message: 'Please select an address', type: 'error' })
-                          }
+                          onClick={() => {
+                            if (validateCustomerAndAddressStep()) {
+                              setCurrentStep(2)
+                            }
+                          }}
                           className="rounded-xl bg-primary px-8 py-3.5 text-sm font-bold text-primary-foreground hover:bg-primary/90 shadow transition-transform active:scale-95 flex items-center gap-2"
                         >
                           Continue to Payment
@@ -664,16 +978,43 @@ export default function CheckoutPage() {
                 ))}
               </div>
             </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <label className="text-xs font-bold text-muted-foreground uppercase tracking-wider">
+                  House / Flat No. <span className="text-destructive">*</span>
+                </label>
+                <input
+                  type="text"
+                  value={houseNumber}
+                  onChange={(e) => setHouseNumber(e.target.value)}
+                  className="w-full rounded-xl border border-border bg-background px-4 py-3 text-sm outline-none focus:border-primary focus:ring-1 focus:ring-primary font-semibold transition-all"
+                  placeholder="e.g. Flat 402, Plot 14"
+                  required
+                />
+              </div>
+              <div className="space-y-1.5">
+                <label className="text-xs font-bold text-muted-foreground uppercase tracking-wider">
+                  Landmark (Optional)
+                </label>
+                <input
+                  type="text"
+                  value={landmark}
+                  onChange={(e) => setLandmark(e.target.value)}
+                  className="w-full rounded-xl border border-border bg-background px-4 py-3 text-sm outline-none focus:border-primary focus:ring-1 focus:ring-primary font-semibold transition-all"
+                  placeholder="Near Metro / Park"
+                />
+              </div>
+            </div>
             <div className="space-y-1.5 sm:col-span-2">
               <label className="text-xs font-bold text-muted-foreground uppercase tracking-wider">
-                Address Line
+                Street / Area <span className="text-destructive">*</span>
               </label>
               <input
                 type="text"
-                value={addressLine}
-                onChange={(e) => setAddressLine(e.target.value)}
+                value={streetArea}
+                onChange={(e) => setStreetArea(e.target.value)}
                 className="w-full rounded-xl border border-border bg-background px-4 py-3 text-sm outline-none focus:border-primary focus:ring-1 focus:ring-primary font-semibold transition-all"
-                placeholder="House no, Building, Street, Area"
+                placeholder="Building, Road Name, Sector / Colony"
                 required
               />
             </div>
