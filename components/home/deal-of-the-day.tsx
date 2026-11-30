@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react'
 import Link from 'next/link'
 import { FaClock, FaFire } from 'react-icons/fa6'
 import type { BannerResponseDTO } from '@/lib/types'
+import { optimizeCloudinaryUrl } from '@/lib/imageUtils'
 
 function useCountdown(endTime: string) {
   const [timeLeft, setTimeLeft] = useState({ hours: 0, minutes: 0, seconds: 0, expired: false })
@@ -55,9 +56,11 @@ export function DealOfTheDay({ banner }: { banner: BannerResponseDTO | null }) {
       <section className="mx-auto max-w-[1440px] px-4 pb-12 sm:px-6 lg:px-8 xl:px-10">
         <Link href={banner.linkUrl || '/shop'} className="block overflow-hidden rounded-3xl shadow-xl group">
           <img
-            src={banner.imageUrl}
+            src={optimizeCloudinaryUrl(banner.imageUrl, { width: 1200 })}
             alt={banner.title?.replace('[IMAGE_ONLY]', '').trim() || 'Deal of the Day'}
             className="w-full h-auto object-contain transition-transform duration-500 group-hover:scale-[1.005]"
+            loading="lazy"
+            decoding="async"
           />
         </Link>
       </section>
@@ -74,7 +77,13 @@ export function DealOfTheDay({ banner }: { banner: BannerResponseDTO | null }) {
 
         <div className="relative z-10 flex flex-col items-center gap-6 text-center text-white lg:flex-row lg:text-left">
           {banner.imageUrl && (
-            <img src={banner.imageUrl} alt={banner.title} className="h-40 w-auto object-contain drop-shadow-2xl lg:h-48" />
+            <img
+              src={optimizeCloudinaryUrl(banner.imageUrl, { width: 600 })}
+              alt={banner.title}
+              className="h-40 w-auto object-contain drop-shadow-2xl lg:h-48"
+              loading="lazy"
+              decoding="async"
+            />
           )}
 
           <div className="flex-1">

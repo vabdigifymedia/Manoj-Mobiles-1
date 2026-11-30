@@ -97,6 +97,8 @@ export function ShopByPrice() {
                 src={card.image}
                 alt={`${card.prefix} ${card.price}`}
                 className="relative z-10 max-h-36 sm:max-h-40 lg:max-h-44 w-auto object-contain drop-shadow-md group-hover:scale-105 transition-transform duration-300 select-none"
+                loading="lazy"
+                decoding="async"
               />
             </div>
           </Link>

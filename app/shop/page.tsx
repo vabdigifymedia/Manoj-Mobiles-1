@@ -61,7 +61,7 @@ function seededShuffle<T>(items: T[], seed: string): T[] {
     randomSeed = (randomSeed * 9301 + 49297) % 233280
     const j = Math.floor((randomSeed / 233280) * (i + 1))
 
-    ;[result[i], result[j]] = [result[j], result[i]]
+      ;[result[i], result[j]] = [result[j], result[i]]
   }
 
   return result
@@ -120,8 +120,8 @@ export default async function ShopPage({ searchParams }: { searchParams: Promise
   const rawPriceBracket = typeof priceBracket === 'string'
     ? priceBracket.trim().toLowerCase()
     : typeof priceRange === 'string'
-    ? priceRange.trim().toLowerCase()
-    : ''
+      ? priceRange.trim().toLowerCase()
+      : ''
 
   const [brandsRes, categoriesRes] = await Promise.all([
     serverFetch<PageResponse<BrandResponseDTO>>('/api/public/brands?page=0&size=100', { revalidate: 60, tags: [CATALOG_CACHE_TAG] }),
@@ -350,8 +350,8 @@ export default async function ShopPage({ searchParams }: { searchParams: Promise
         const rawHighlights = parentListInfo?.highlights?.length
           ? parentListInfo.highlights
           : p.highlights?.length
-          ? p.highlights.map(h => h.text)
-          : [`Brand: ${p.brandName}`, `Category: ${p.categoryName}`, '1 Year Warranty']
+            ? p.highlights.map(h => h.text)
+            : [`Brand: ${p.brandName}`, `Category: ${p.categoryName}`, '1 Year Warranty']
 
         return {
           id: v.id,
@@ -382,15 +382,15 @@ export default async function ShopPage({ searchParams }: { searchParams: Promise
     const productsResData: CatalogProduct[] = parsedSearch
       ? filterCatalogWithSmartSearch(candidateProducts, parsedSearch, new Map())
       : filterCatalog(candidateProducts, {
-          brand: activeBrandObj ?? (brandQuery || null),
-          category: activeCategoryObj ?? (categoryQuery || null),
-          minPrice: effectiveMinPrice,
-          maxPrice: effectiveMaxPrice,
-        })
+        brand: activeBrandObj ?? (brandQuery || null),
+        category: activeCategoryObj ?? (categoryQuery || null),
+        minPrice: effectiveMinPrice,
+        maxPrice: effectiveMaxPrice,
+      })
 
     const orderedProducts = seededShuffle(productsResData, `shop-products-${todayIndia}`)
-    // Fetch cached detail only for initial visible batch so first 24 items display rich RAM/ROM/color counts
-    const initialSliceIds = orderedProducts.slice(0, 24).map(p => p.id)
+    // Fetch cached detail only for the above-the-fold batch so cold SSR fits in a single parallel batch
+    const initialSliceIds = orderedProducts.slice(0, 12).map(p => p.id)
     const initialFullProducts = initialSliceIds.length > 0 ? await fetchProductDetailsServer(initialSliceIds) : []
     const detailsMap = new Map<string, ProductResponseDTO>()
     initialFullProducts.forEach(fp => {
@@ -413,8 +413,8 @@ export default async function ShopPage({ searchParams }: { searchParams: Promise
       const rawHighlights = p.highlights?.length
         ? p.highlights
         : full?.highlights?.length
-        ? full.highlights.map(h => h.text)
-        : [`Brand: ${p.brandName || 'Branded'}`, `Category: ${p.categoryName || 'Smartphones'}`, '1 Year Warranty']
+          ? full.highlights.map(h => h.text)
+          : [`Brand: ${p.brandName || 'Branded'}`, `Category: ${p.categoryName || 'Smartphones'}`, '1 Year Warranty']
 
       const price = activeVariant?.sellingPrice || p.startingPrice || p.price || 0
       const originalPrice = activeVariant?.mrp || p.mrp || Math.round(price * 1.2)
@@ -464,30 +464,30 @@ export default async function ShopPage({ searchParams }: { searchParams: Promise
   const pageTitle = searchQuery
     ? `Results for "${searchQuery}"`
     : isTrendingQuery
-    ? 'Trending Phones'
-    : rawPriceBracket === 'below-15000'
-    ? 'Phones Below ₹15,000'
-    : rawPriceBracket === '15000-30000'
-    ? 'Phones Between ₹15,000 – ₹30,000'
-    : rawPriceBracket === 'above-30000'
-    ? 'Premium Phones Above ₹30,000'
-    : activeBrandObj
-    ? `${activeBrandObj.name} Mobiles`
-    : categoryQuery
-    ? `${activeCategoryObj?.name || categoryQuery}`
-    : 'Find your next phone'
+      ? 'Trending Phones'
+      : rawPriceBracket === 'below-15000'
+        ? 'Phones Below ₹15,000'
+        : rawPriceBracket === '15000-30000'
+          ? 'Phones Between ₹15,000 – ₹30,000'
+          : rawPriceBracket === 'above-30000'
+            ? 'Premium Phones Above ₹30,000'
+            : activeBrandObj
+              ? `${activeBrandObj.name} Mobiles`
+              : categoryQuery
+                ? `${activeCategoryObj?.name || categoryQuery}`
+                : 'Find your next phone'
 
   const pageSubtitle = searchQuery
     ? 'Search Results'
     : isTrendingQuery
-    ? 'Featured & Trending'
-    : rawPriceBracket
-    ? 'Shop By Price'
-    : activeBrandObj
-    ? 'Brand Store'
-    : hasFilters
-    ? 'Filtered results'
-    : 'The collection'
+      ? 'Featured & Trending'
+      : rawPriceBracket
+        ? 'Shop By Price'
+        : activeBrandObj
+          ? 'Brand Store'
+          : hasFilters
+            ? 'Filtered results'
+            : 'The collection'
 
   return (
     <main className="mx-auto max-w-7xl px-4 py-8 lg:px-8">

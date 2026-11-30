@@ -4,6 +4,7 @@ import { useRef } from 'react'
 import Link from 'next/link'
 import { FaArrowRight, FaChevronLeft, FaChevronRight } from 'react-icons/fa6'
 import type { BrandResponseDTO } from '@/lib/types'
+import { optimizeCloudinaryUrl } from '@/lib/imageUtils'
 
 interface BrandShowcaseProps {
   brands: BrandResponseDTO[]
@@ -56,9 +57,11 @@ export function BrandShowcase({ brands }: BrandShowcaseProps) {
             <div className="flex aspect-square md:aspect-[3/2] w-[100px] sm:w-[130px] md:w-full items-center justify-center overflow-hidden rounded-2xl border border-border bg-card group-hover:border-primary">
               {brand.logoUrl ? (
                 <img
-                  src={brand.logoUrl}
+                  src={optimizeCloudinaryUrl(brand.logoUrl, { width: 280 })}
                   alt={brand.name}
                   className="h-full w-full object-contain p-4 sm:p-6 transition-transform duration-300 group-hover:scale-110 dark:invert dark:hue-rotate-180"
+                  loading="lazy"
+                  decoding="async"
                 />
               ) : (
                 <div className="flex h-full w-full items-center justify-center p-4">
