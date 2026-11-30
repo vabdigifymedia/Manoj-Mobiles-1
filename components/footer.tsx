@@ -115,7 +115,7 @@ export function Footer() {
       </div>
 
       <div className="mx-auto max-w-[1440px] px-4 py-14 sm:px-6 lg:px-8 xl:px-10">
-        <div className="grid gap-10 md:grid-cols-2 lg:grid-cols-[2fr_1fr_1fr_1.2fr]">
+        <div className="grid gap-10 md:grid-cols-2 lg:grid-cols-[1.8fr_1fr_1fr_1.4fr]">
           {/* Brand Col */}
           <div className="pr-0 lg:pr-8">
             <Link href="/" className="flex items-center gap-3 mb-4">
@@ -185,13 +185,28 @@ export function Footer() {
             </ul>
 
             <div className="mt-6 pt-4 border-t border-slate-100 dark:border-slate-800">
-              <p className="text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-2">We Accept</p>
-              <div className="flex flex-wrap gap-1.5 text-[10px] font-bold text-slate-600 dark:text-slate-400">
-                <span className="rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 px-2 py-1">UPI</span>
-                <span className="rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 px-2 py-1">Visa</span>
-                <span className="rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 px-2 py-1">MasterCard</span>
-                <span className="rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 px-2 py-1">RuPay</span>
-                <span className="rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 px-2 py-1">NetBanking</span>
+              <p className="text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-2.5">We Accept</p>
+              <div className="flex flex-wrap lg:flex-nowrap items-center gap-2">
+                {[
+                  { name: 'UPI', src: '/images/payments/upi.svg' },
+                  { name: 'Visa', src: '/images/payments/visa.svg' },
+                  { name: 'Mastercard', src: '/images/payments/mastercard.svg' },
+                  { name: 'RuPay', src: '/images/payments/rupay.svg' },
+                  { name: 'Net Banking', src: '/images/payments/netbanking.svg' },
+                ].map((method) => (
+                  <div
+                    key={method.name}
+                    title={method.name}
+                    className="h-9 w-[58px] sm:w-[62px] lg:flex-1 lg:min-w-[50px] lg:max-w-[66px] shrink-0 rounded-md border border-slate-200 dark:border-slate-700 bg-white px-1.5 py-1 flex items-center justify-center shadow-[0_1px_2px_rgba(15,23,42,0.04)]"
+                  >
+                    <img
+                      src={method.src}
+                      alt={method.name}
+                      className="max-h-full max-w-full w-auto h-auto object-contain select-none"
+                      loading="lazy"
+                    />
+                  </div>
+                ))}
               </div>
             </div>
           </div>

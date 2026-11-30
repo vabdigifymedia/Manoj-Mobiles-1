@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 132 46" fill="none">
+  <!-- Classical Bank Emblem -->
+  <g transform="translate(4, 5)">
+    <polygon points="18,2 34,11 2,11" fill="#1D4ED8"/>
+    <rect x="3" y="12.5" width="30" height="2.8" rx="0.8" fill="#1E3A8A"/>
+    <rect x="6" y="17" width="3.8" height="12" rx="0.8" fill="#1D4ED8"/>
+    <rect x="13.2" y="17" width="3.8" height="12" rx="0.8" fill="#1D4ED8"/>
+    <rect x="20.4" y="17" width="3.8" height="12" rx="0.8" fill="#1D4ED8"/>
+    <rect x="27.6" y="17" width="3.8" height="12" rx="0.8" fill="#1D4ED8"/>
+    <rect x="2" y="30.5" width="32" height="3.5" rx="1" fill="#1E3A8A"/>
+    <circle cx="31" cy="7" r="4.5" fill="#EA580C"/>
+    <path d="M29.4 5.3H32.6M29.4 6.9H32.6M30.2 5.3C31.2 5.3 31.6 5.9 31.6 6.4C31.6 7.1 30.8 7.6 29.8 7.6L32 9.4" stroke="#FFFFFF" stroke-width="0.95" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <!-- Net Banking Vector Wordmark -->
+  <text x="45" y="21" font-family="Inter, Arial, Helvetica, sans-serif" font-size="13.5" font-weight="800" letter-spacing="0.4" fill="#1E3A8A">NET</text>
+  <text x="45" y="35.5" font-family="Inter, Arial, Helvetica, sans-serif" font-size="11.5" font-weight="800" letter-spacing="0.4" fill="#0F172A">BANKING</text>
+</svg>
