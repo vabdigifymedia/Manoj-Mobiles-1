@@ -1034,6 +1034,7 @@ export interface CourierRateOptionDTO {
   estimatedDeliveryDays?: string | number
   etd?: string
   rating?: number
+  cod?: boolean
   codCharges?: number
   isCodAvailable?: boolean
   callBeforeDelivery?: string
@@ -1042,10 +1043,15 @@ export interface CourierRateOptionDTO {
 export interface CourierServiceabilityResponseDTO {
   deliveryPincode: string
   pickupPincode?: string
+  serviceable?: boolean
+  recommendedCourierId?: number | string | null
+  recommendedCourierName?: string | null
+  lowestRate?: number | null
+  estimatedDeliveryDays?: number | string | null
+  couriers?: CourierRateOptionDTO[]
   cod?: boolean
   availableCouriers?: CourierRateOptionDTO[]
   courierCompanies?: CourierRateOptionDTO[]
-  recommendedCourierId?: number | string
 }
 
 export interface CourierDispatchRequestDTO {

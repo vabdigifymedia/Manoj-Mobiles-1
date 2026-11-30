@@ -12,6 +12,7 @@ import type {
   DeliveryAgentResponseDTO,
   TrackingEventDTO,
   CourierRateOptionDTO,
+  CourierServiceabilityResponseDTO,
   CourierTrackingResponseDTO,
   CourierDispatchRequestDTO,
   CourierScanActivityDTO,
@@ -57,7 +58,16 @@ import {
   FaPrint,
   FaEye,
   FaSpinner,
+  FaStar,
 } from 'react-icons/fa6'
+
+const formatCourierRate = (value: number) =>
+  new Intl.NumberFormat('en-IN', {
+    style: 'currency',
+    currency: 'INR',
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 2,
+  }).format(value)
 
 const statusOrder = ['PLACED', 'CONFIRMED', 'PACKED', 'SHIPPED', 'OUT_FOR_DELIVERY', 'DELIVERED']
 
@@ -87,6 +97,7 @@ export default function AdminOrderDetailsPage() {
   const [weightKg, setWeightKg] = useState<number | string>(0.5)
   const [checkingRates, setCheckingRates] = useState(false)
   const [courierRates, setCourierRates] = useState<CourierRateOptionDTO[]>([])
+  const [serviceabilityMeta, setServiceabilityMeta] = useState<CourierServiceabilityResponseDTO | null>(null)
   const [selectedCourierId, setSelectedCourierId] = useState<number | string>('')
   const [ratesChecked, setRatesChecked] = useState(false)
   const [pickupLocation, setPickupLocation] = useState('')
@@ -381,24 +392,43 @@ export default function AdminOrderDetailsPage() {
     setCourierSuccess(null)
     try {
       const res = await apiClient.getCourierServiceability(order.address.pincode, false)
-      const raw = res.data?.data as any
-      const list: CourierRateOptionDTO[] =
-        raw?.availableCouriers ||
-        raw?.courierCompanies ||
-        raw?.data?.available_courier_companies ||
-        raw?.available_courier_companies ||
-        (Array.isArray(raw) ? raw : [])
+      const payload = ((res as any)?.data?.data ?? (res as any)?.data ?? res) as
+        | CourierServiceabilityResponseDTO
+        | CourierRateOptionDTO[]
+        | null
 
+      const list: CourierRateOptionDTO[] = Array.isArray((payload as any)?.couriers)
+        ? ((payload as any).couriers as CourierRateOptionDTO[])
+        : Array.isArray(payload)
+          ? payload
+          : (payload as any)?.availableCouriers || (payload as any)?.courierCompanies || []
+
+      const metaObj = !Array.isArray(payload) ? (payload as CourierServiceabilityResponseDTO | null) : null
+      setServiceabilityMeta(metaObj)
       setCourierRates(list)
       setRatesChecked(true)
-      if (raw?.recommendedCourierId) {
-        setSelectedCourierId(raw.recommendedCourierId)
-      } else if (list.length > 0) {
-        const first = list[0] as any
-        setSelectedCourierId(first.courierCompanyId ?? first.courier_company_id ?? first.id ?? '')
+
+      const serviceable = metaObj?.serviceable !== false
+      if (!serviceable || list.length === 0) {
+        setSelectedCourierId('')
+        setCourierError(
+          metaObj?.serviceable === false
+            ? `Pincode ${order.address.pincode} is not serviceable for Shiprocket courier.`
+            : `No courier service available for pincode ${order.address.pincode}.`
+        )
+        return
       }
-      if (list.length === 0) {
-        setCourierError(`No courier service available for pincode ${order.address.pincode}.`)
+
+      const recId = metaObj?.recommendedCourierId
+      const hasRecommendedInList =
+        recId != null &&
+        list.some((c: any) => String(c.courierCompanyId ?? c.id) === String(recId))
+
+      if (hasRecommendedInList && recId != null) {
+        setSelectedCourierId(recId)
+      } else {
+        const first = list[0] as any
+        setSelectedCourierId(first.courierCompanyId ?? first.id ?? '')
       }
     } catch (err: any) {
       setCourierError(err.response?.data?.message || 'Failed to check courier rates.')
@@ -2022,45 +2052,98 @@ export default function AdminOrderDetailsPage() {
                 <FaSpinner size={22} className="animate-spin text-blue-600 dark:text-white" />
                 <span>Fetching live rates from Shiprocket...</span>
               </div>
-            ) : courierRates.length > 0 ? (
-              <div className="max-h-72 overflow-y-auto space-y-2 pr-1">
-                {courierRates.map((c: any) => {
-                  const cId = c.courierCompanyId ?? c.courier_company_id ?? c.id
-                  const isSelected = String(selectedCourierId) === String(cId)
-                  const rateAmount = c.rate ?? c.freight_charge ?? 0
-                  const days = c.estimatedDeliveryDays ?? c.etd ?? '2-4 days'
-                  const name = c.courierName ?? c.courier_name ?? 'Courier Partner'
+            ) : courierRates.length > 0 && serviceabilityMeta?.serviceable !== false ? (
+              <>
+                {serviceabilityMeta && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-border bg-muted/25 px-3.5 py-2.5 text-xs">
+                    <span className="font-mono font-semibold text-muted-foreground">
+                      {serviceabilityMeta.pickupPincode || 'Origin'} ➔{' '}
+                      <strong className="text-foreground">{serviceabilityMeta.deliveryPincode || order.address?.pincode}</strong>
+                    </span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {serviceabilityMeta.lowestRate != null && (
+                        <span className="font-bold text-emerald-600 dark:text-emerald-400">
+                          Lowest: {formatCourierRate(Number(serviceabilityMeta.lowestRate))}
+                        </span>
+                      )}
+                      {serviceabilityMeta.recommendedCourierName && (
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-500/10 text-blue-700 dark:bg-zinc-800 dark:text-zinc-200">
+                          Top Pick: {serviceabilityMeta.recommendedCourierName}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                )}
 
-                  return (
-                    <label
-                      key={cId}
-                      onClick={() => setSelectedCourierId(cId)}
-                      className={`flex items-center justify-between p-3.5 rounded-2xl border text-xs cursor-pointer transition-all ${
-                        isSelected
-                          ? 'bg-blue-500/10 border-blue-500/60 ring-1 ring-blue-500 dark:bg-zinc-800 dark:border-zinc-400 dark:ring-zinc-400'
-                          : 'bg-background hover:bg-muted/50 border-border'
-                      }`}
-                    >
-                      <div className="flex items-center gap-3 min-w-0">
-                        <input
-                          type="radio"
-                          name="modalCourierSelection"
-                          checked={isSelected}
-                          onChange={() => setSelectedCourierId(cId)}
-                          className="accent-blue-600 dark:accent-white size-4 shrink-0"
-                        />
-                        <div className="min-w-0">
-                          <p className="font-bold text-sm text-foreground truncate">{name}</p>
-                          <p className="text-[11px] text-muted-foreground font-mono">Estimated Delivery: {days}</p>
+                <div className="max-h-72 overflow-y-auto space-y-2 pr-1">
+                  {courierRates.map((c: any) => {
+                    const cId = c.courierCompanyId ?? c.courier_company_id ?? c.id
+                    const isSelected = String(selectedCourierId) === String(cId)
+                    const isRecommended =
+                      serviceabilityMeta?.recommendedCourierId != null &&
+                      String(serviceabilityMeta.recommendedCourierId) === String(cId)
+                    const rateAmount = Number(c.rate ?? c.freight_charge ?? 0)
+                    const daysNum = c.estimatedDeliveryDays
+                    const etdStr = c.etd
+                    const name = c.courierName ?? c.courier_name ?? 'Courier Partner'
+                    const ratingVal = c.rating != null ? Number(c.rating) : null
+
+                    return (
+                      <label
+                        key={cId}
+                        onClick={() => setSelectedCourierId(cId)}
+                        className={`flex items-center justify-between p-3.5 rounded-2xl border text-xs cursor-pointer transition-all ${
+                          isSelected
+                            ? 'bg-blue-500/10 border-blue-500/60 ring-1 ring-blue-500 dark:bg-zinc-800 dark:border-zinc-400 dark:ring-zinc-400'
+                            : isRecommended
+                              ? 'border-blue-300/70 dark:border-zinc-600 bg-blue-50/40 dark:bg-zinc-900/80 hover:bg-muted/50'
+                              : 'bg-background hover:bg-muted/50 border-border'
+                        }`}
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <input
+                            type="radio"
+                            name="modalCourierSelection"
+                            checked={isSelected}
+                            onChange={() => setSelectedCourierId(cId)}
+                            className="accent-blue-600 dark:accent-white size-4 shrink-0"
+                          />
+                          <div className="min-w-0 space-y-0.5">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <p className="font-bold text-sm text-foreground truncate">{name}</p>
+                              {isRecommended && (
+                                <span className="px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-emerald-500/15 text-emerald-700 dark:text-emerald-400">
+                                  Recommended
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground font-medium">
+                              <span>
+                                {daysNum != null
+                                  ? `${daysNum} day${Number(daysNum) === 1 ? '' : 's'}`
+                                  : 'Est. delivery'}
+                                {etdStr ? ` (${etdStr})` : ''}
+                              </span>
+                              {ratingVal != null && !Number.isNaN(ratingVal) && (
+                                <>
+                                  <span className="text-border">•</span>
+                                  <span className="inline-flex items-center gap-1 font-bold text-amber-600 dark:text-amber-400">
+                                    <FaStar size={10} />
+                                    {ratingVal.toFixed(2)}
+                                  </span>
+                                </>
+                              )}
+                            </div>
+                          </div>
                         </div>
-                      </div>
-                      <span className="font-black text-base text-foreground shrink-0 ml-3">
-                        {formatINR(Number(rateAmount))}
-                      </span>
-                    </label>
-                  )
-                })}
-              </div>
+                        <span className="font-black text-base text-foreground shrink-0 ml-3">
+                          {formatCourierRate(rateAmount)}
+                        </span>
+                      </label>
+                    )
+                  })}
+                </div>
+              </>
             ) : (
               <div className="rounded-2xl border border-dashed border-border p-6 text-center text-xs text-muted-foreground font-medium">
                 {courierError || 'No courier rates returned for this pincode.'}
@@ -2180,7 +2263,7 @@ export default function AdminOrderDetailsPage() {
                 </p>
                 <p className="text-xs sm:text-sm font-bold text-foreground truncate mt-0.5">
                   {selectedCourierObj
-                    ? `${selectedCourierObj.courierName ?? selectedCourierObj.courier_name} (${formatINR(Number(selectedCourierObj.rate ?? selectedCourierObj.freight_charge ?? 0))})`
+                    ? `${selectedCourierObj.courierName ?? selectedCourierObj.courier_name} (${formatCourierRate(Number(selectedCourierObj.rate ?? selectedCourierObj.freight_charge ?? 0))})`
                     : 'Auto-Recommended Courier by Shiprocket'}
                 </p>
               </div>
