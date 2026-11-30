@@ -39,8 +39,22 @@ const MAX_CATALOG_PAGES = 60
 /** Bounded parallelism for per-product detail fetches (Shop variant expansion). */
 const DETAIL_FETCH_BATCH = 10
 
-/** SSR cache lifetime for per-product details (list data is always fresh). */
-const DETAIL_REVALIDATE_SECONDS = 30
+/** SSR cache lifetime for catalog & detail fetches (purged immediately by `/api/revalidate-catalog`). */
+const DETAIL_REVALIDATE_SECONDS = 60
+const CATALOG_REVALIDATE_SECONDS = 30
+const MEMORY_CACHE_TTL_MS = 15_000
+
+const memoryCatalogCache = new Map<string, { expiresAt: number; data: CatalogProduct[] }>()
+const inflightCatalogRequests = new Map<string, Promise<CatalogProduct[]>>()
+const memoryDetailsCache = new Map<string, { expiresAt: number; data: ProductResponseDTO }>()
+const inflightDetailRequests = new Map<string, Promise<ProductResponseDTO | null>>()
+
+export function invalidateCatalogMemoryCache(): void {
+  memoryCatalogCache.clear()
+  inflightCatalogRequests.clear()
+  memoryDetailsCache.clear()
+  inflightDetailRequests.clear()
+}
 
 /** Product as exposed to every consumer (list DTO + comparison keys). */
 export interface CatalogProduct extends ProductListResponseDTO {
@@ -196,21 +210,63 @@ function hasNextPage(body: PageResponse<unknown> | null | undefined, page: numbe
 /**
  * EVERY product in the database (all pages, normalized, de-duplicated).
  *
- * List data is intentionally NOT cached (`no-store`) because the public API
- * itself is `no-store`: this guarantees the storefront and the Admin Panel can
- * never show different catalogs and a product published a moment ago is visible
- * on the very next request. Per-product details are cached separately in
- * `fetchProductDetailsServer`.
+ * Uses short tagged ISR/fetch caching (`CATALOG_CACHE_TAG`) plus a 15s in-process
+ * micro-cache deduplicating concurrent requests; purged immediately on admin
+ * mutations via `POST /api/revalidate-catalog`.
  */
 export const fetchCatalogServer = cache(async (sort?: string): Promise<CatalogProduct[]> => {
-  const collected: CatalogProduct[] = []
-  for (let page = 0; page < MAX_CATALOG_PAGES; page++) {
-    const body = await serverFetch<PageResponse<ProductListResponseDTO>>(catalogListPath(page, CATALOG_PAGE_SIZE, sort), { noStore: true })
-    const rows = body?.content ?? []
-    collected.push(...rows.map(row => toCatalogProduct(row)))
-    if (!hasNextPage(body, page, rows.length)) break
+  const cacheKey = sort || '__default__'
+  const now = Date.now()
+  const hit = memoryCatalogCache.get(cacheKey)
+  if (hit && hit.expiresAt > now) {
+    return hit.data
   }
-  return dedupeById(collected)
+
+  const inflight = inflightCatalogRequests.get(cacheKey)
+  if (inflight) return inflight
+
+  const promise = (async () => {
+    const firstBody = await serverFetch<PageResponse<ProductListResponseDTO>>(
+      catalogListPath(0, CATALOG_PAGE_SIZE, sort),
+      { revalidate: CATALOG_REVALIDATE_SECONDS, tags: [CATALOG_CACHE_TAG] }
+    )
+    const firstRows = firstBody?.content ?? []
+    const collected: CatalogProduct[] = firstRows.map(row => toCatalogProduct(row))
+
+    const totalPages =
+      typeof firstBody?.totalPages === 'number'
+        ? Math.min(firstBody.totalPages, MAX_CATALOG_PAGES)
+        : hasNextPage(firstBody, 0, firstRows.length)
+        ? 2
+        : 1
+
+    if (totalPages > 1) {
+      const remainingPages = Array.from({ length: totalPages - 1 }, (_, i) => i + 1)
+      const restBodies = await Promise.all(
+        remainingPages.map(page =>
+          serverFetch<PageResponse<ProductListResponseDTO>>(
+            catalogListPath(page, CATALOG_PAGE_SIZE, sort),
+            { revalidate: CATALOG_REVALIDATE_SECONDS, tags: [CATALOG_CACHE_TAG] }
+          )
+        )
+      )
+      for (const body of restBodies) {
+        const rows = body?.content ?? []
+        collected.push(...rows.map(row => toCatalogProduct(row)))
+      }
+    }
+
+    const deduped = dedupeById(collected)
+    memoryCatalogCache.set(cacheKey, { expiresAt: Date.now() + MEMORY_CACHE_TTL_MS, data: deduped })
+    return deduped
+  })()
+
+  inflightCatalogRequests.set(cacheKey, promise)
+  try {
+    return await promise
+  } finally {
+    inflightCatalogRequests.delete(cacheKey)
+  }
 })
 
 /**
@@ -220,7 +276,10 @@ export const fetchCatalogServer = cache(async (sort?: string): Promise<CatalogPr
  */
 export const fetchNewestServer = cache(async (limit = 8): Promise<CatalogProduct[]> => {
   const size = Math.max(1, Math.min(limit, CATALOG_PAGE_SIZE))
-  const body = await serverFetch<PageResponse<ProductListResponseDTO>>(catalogListPath(0, size, 'createdAt,desc'), { noStore: true })
+  const body = await serverFetch<PageResponse<ProductListResponseDTO>>(
+    catalogListPath(0, size, 'createdAt,desc'),
+    { revalidate: CATALOG_REVALIDATE_SECONDS, tags: [CATALOG_CACHE_TAG] }
+  )
   return (body?.content ?? [])
     .map(row => toCatalogProduct(row))
     .filter(product => product.isVisible)
@@ -235,7 +294,7 @@ export const fetchSearchServer = cache(async (query: string): Promise<CatalogPro
   for (let page = 0; page < MAX_CATALOG_PAGES; page++) {
     const body = await serverFetch<PageResponse<ProductListResponseDTO>>(
       `/api/public/products/search?q=${encodeURIComponent(trimmed)}&page=${page}&size=${CATALOG_PAGE_SIZE}`,
-      { noStore: true }
+      { revalidate: CATALOG_REVALIDATE_SECONDS, tags: [CATALOG_CACHE_TAG] }
     )
     const rows = body?.content ?? []
     collected.push(...rows.map(row => toCatalogProduct(row)))
@@ -246,29 +305,55 @@ export const fetchSearchServer = cache(async (query: string): Promise<CatalogPro
 
 /**
  * Per-product details (variants / images / specifications).
- * Fetched with bounded parallelism so a large catalog cannot fire hundreds of
- * simultaneous requests, and cached briefly + tagged so an admin write purges it.
+ * Deduplicated via short in-memory cache + tagged SSR fetch cache.
  */
 export async function fetchProductDetailsServer(ids: string[]): Promise<ProductResponseDTO[]> {
   const uniqueIds = Array.from(new Set(ids.map(id => toText(id)).filter(Boolean)))
-  const details: ProductResponseDTO[] = []
+  const now = Date.now()
+  const detailsById = new Map<string, ProductResponseDTO>()
+  const missingIds: string[] = []
 
-  for (let index = 0; index < uniqueIds.length; index += DETAIL_FETCH_BATCH) {
-    const batch = uniqueIds.slice(index, index + DETAIL_FETCH_BATCH)
+  for (const id of uniqueIds) {
+    const cached = memoryDetailsCache.get(id)
+    if (cached && cached.expiresAt > now) {
+      detailsById.set(id, cached.data)
+    } else {
+      missingIds.push(id)
+    }
+  }
+
+  const batchSize = 20
+  for (let index = 0; index < missingIds.length; index += batchSize) {
+    const batch = missingIds.slice(index, index + batchSize)
     const settled = await Promise.all(
-      batch.map(id =>
-        serverFetch<ProductResponseDTO>(`/api/public/products/${encodeURIComponent(id)}`, {
+      batch.map(id => {
+        const existing = inflightDetailRequests.get(id)
+        if (existing) return existing
+
+        const req = serverFetch<ProductResponseDTO>(`/api/public/products/${encodeURIComponent(id)}`, {
           revalidate: DETAIL_REVALIDATE_SECONDS,
           tags: [CATALOG_CACHE_TAG],
         })
-      )
+          .then(item => {
+            if (item?.id) {
+              memoryDetailsCache.set(id, { expiresAt: Date.now() + MEMORY_CACHE_TTL_MS, data: item })
+            }
+            return item
+          })
+          .finally(() => {
+            inflightDetailRequests.delete(id)
+          })
+
+        inflightDetailRequests.set(id, req)
+        return req
+      })
     )
     settled.forEach(item => {
-      if (item) details.push(item)
+      if (item?.id) detailsById.set(item.id, item)
     })
   }
 
-  return details
+  return uniqueIds.map(id => detailsById.get(id)).filter((d): d is ProductResponseDTO => Boolean(d))
 }
 
 /**

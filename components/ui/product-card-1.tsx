@@ -1,21 +1,16 @@
 "use client";
 
 import * as React from "react";
-import Image from "next/image";
 import Link from "next/link";
-import { motion, Variants } from "framer-motion";
 import { Heart, Star, ShieldCheck, Truck } from "lucide-react";
 
 import { cn } from "@/lib/utils";
-import { Checkbox } from "@/components/ui/checkbox"; // Assuming you have a shadcn Checkbox component
-import { Button } from "@/components/ui/button"; // Assuming you have a shadcn Button component
+import { optimizeCloudinaryUrl } from "@/lib/imageUtils";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Button } from "@/components/ui/button";
 import { useBulkInquiry } from "@/components/bulk-inquiry-provider";
-import { FaBoxesPacking } from "react-icons/fa6";
 
-import { HTMLMotionProps } from "framer-motion";
-
-// Define the types for the component props
-interface ProductCardProps extends HTMLMotionProps<"div"> {
+interface ProductCardProps extends React.HTMLAttributes<HTMLDivElement> {
   id?: string;
   imageUrl: string;
   title: string;
@@ -31,6 +26,7 @@ interface ProductCardProps extends HTMLMotionProps<"div"> {
   href?: string;
   variantsCount?: number;
   colorsCount?: number;
+  priority?: boolean;
 }
 
 const ProductCard = React.forwardRef<HTMLDivElement, ProductCardProps>(
@@ -52,45 +48,27 @@ const ProductCard = React.forwardRef<HTMLDivElement, ProductCardProps>(
       href,
       variantsCount,
       colorsCount,
+      priority = false,
       ...props
     },
     ref
   ) => {
     const [isWishlisted, setIsWishlisted] = React.useState(false);
-    const { openBulkInquiry } = useBulkInquiry();
+    useBulkInquiry();
 
-    // Format numbers with commas for readability
     const formatNumber = (num: number) =>
       new Intl.NumberFormat("en-IN").format(num);
 
-    // Calculate discount percentage
-    const discount = Math.round(((originalPrice - price) / originalPrice) * 100);
-
-    // Animation variants for framer-motion
-    const cardVariants: Variants = {
-      hidden: { opacity: 0, y: 20 },
-      visible: {
-        opacity: 1,
-        y: 0,
-        transition: { duration: 0.5, ease: "easeOut" },
-      },
-    };
+    const discount = originalPrice > price ? Math.round(((originalPrice - price) / originalPrice) * 100) : 0;
+    const optimizedImageUrl = optimizeCloudinaryUrl(imageUrl, { width: 480 }) || "/placeholder.png";
 
     return (
-      <motion.div
+      <div
         ref={ref}
         className={cn(
-          "relative bg-background text-foreground border-b md:border-b-0 md:border md:rounded-lg w-full py-4 md:p-6",
+          "relative bg-background text-foreground border-b md:border-b-0 md:border md:rounded-lg w-full py-4 md:p-6 transition-all duration-200 hover:-translate-y-0.5 hover:shadow-lg",
           className
         )}
-        variants={cardVariants}
-        initial="hidden"
-        animate="visible"
-        whileHover={{
-          boxShadow: "0px 10px 30px -5px hsl(var(--foreground) / 0.1)",
-          y: -5,
-        }}
-        transition={{ duration: 0.3 }}
         {...props}
       >
         <Button
@@ -112,12 +90,15 @@ const ProductCard = React.forwardRef<HTMLDivElement, ProductCardProps>(
           <div className="grid grid-cols-[110px_1fr] md:grid-cols-[1fr_2fr_1.5fr] gap-3 md:gap-6 items-start">
             {/* Column 1: Image & Compare */}
             <div className="flex flex-col items-center gap-2 md:gap-4 col-span-1">
-              <div className="relative w-full aspect-[3/4] md:aspect-square max-w-[110px] md:max-w-[200px] mx-auto bg-white rounded-md md:rounded-lg p-1 md:p-2">
-                <Image
-                  src={imageUrl}
+              <div className="relative w-full aspect-[3/4] md:aspect-square max-w-[110px] md:max-w-[200px] mx-auto bg-white rounded-md md:rounded-lg p-1 md:p-2 flex items-center justify-center overflow-hidden">
+                <img
+                  src={optimizedImageUrl}
                   alt={title}
-                  fill
-                  className="object-contain mix-blend-multiply"
+                  width={200}
+                  height={200}
+                  loading={priority ? "eager" : "lazy"}
+                  decoding="async"
+                  className="max-h-full max-w-full w-auto h-auto object-contain mix-blend-multiply"
                 />
               </div>
               <div className="hidden md:flex items-center space-x-2 self-start md:self-center pt-2 md:pt-4" onClick={(e) => e.preventDefault()}>
@@ -209,7 +190,7 @@ const ProductCard = React.forwardRef<HTMLDivElement, ProductCardProps>(
             </div>
           </div>
         </Link>
-      </motion.div>
+      </div>
     );
   }
 );

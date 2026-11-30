@@ -1,12 +1,12 @@
 import { Metadata } from 'next'
 import { Suspense } from 'react'
-import { ProductCard as OldProductCard } from '@/components/product-card'
-import { ProductCard as ListProductCard } from '@/components/ui/product-card-1'
+import { ShopResultsList, type SerializedShopCardItem } from '@/components/shop/shop-results-list'
 import { FilterSidebar } from '@/components/shop/filter-sidebar'
 import { FilterSheet } from '@/components/shop/filter-sheet'
-import { ProductGridSkeleton } from '@/components/shop/product-grid-skeleton'
 import { serverFetch } from '@/lib/apiClient'
+import { optimizeCloudinaryUrl } from '@/lib/imageUtils'
 import {
+  CATALOG_CACHE_TAG,
   fetchCatalogServer,
   fetchProductDetailsServer,
   fetchSearchServer,
@@ -73,6 +73,42 @@ export const metadata: Metadata = {
   description: 'Browse our collection of genuine smartphones from top brands.',
 }
 
+function buildShopSpecsFromHighlights(
+  rawHighlights: string[],
+  ramSpec?: string,
+  romSpec?: string
+): string[] {
+  const hasRamRomTemplate = rawHighlights.some(
+    h => h.toLowerCase().includes('{ram}') || h.toLowerCase().includes('{rom}')
+  )
+
+  const dynamicSpecs = rawHighlights
+    .map(h => {
+      let text = h
+      if (text.toLowerCase().includes('{ram}') || text.toLowerCase().includes('{rom}')) {
+        if (!ramSpec && !romSpec) return null
+        text = text.replace(/\{ram\}/i, ramSpec || '').replace(/\{rom\}/i, romSpec || '')
+        if (!ramSpec) text = text.replace(/RAM\s*\|\s*/i, '').replace(/\|\s*RAM/i, '')
+        if (!romSpec) text = text.replace(/ROM\s*\|\s*/i, '').replace(/\|\s*ROM/i, '')
+        text = text.replace(/\|\s*$/, '').replace(/^\s*\|\s*/, '').trim()
+      }
+      return text
+    })
+    .filter(Boolean) as string[]
+
+  if (!hasRamRomTemplate && (ramSpec || romSpec)) {
+    if (ramSpec && romSpec) {
+      dynamicSpecs.unshift(`${ramSpec} RAM | ${romSpec} ROM`)
+    } else if (ramSpec) {
+      dynamicSpecs.unshift(`${ramSpec} RAM`)
+    } else if (romSpec) {
+      dynamicSpecs.unshift(`${romSpec} ROM`)
+    }
+  }
+
+  return dynamicSpecs.slice(0, 5)
+}
+
 export default async function ShopPage({ searchParams }: { searchParams: Promise<{ [key: string]: string | string[] | undefined }> }) {
   const { q, brand, category, minPrice, maxPrice, trending, priceBracket, priceRange } = await searchParams
   const searchQuery = typeof q === 'string' ? q.trim() : ''
@@ -88,8 +124,8 @@ export default async function ShopPage({ searchParams }: { searchParams: Promise
     : ''
 
   const [brandsRes, categoriesRes] = await Promise.all([
-    serverFetch<PageResponse<BrandResponseDTO>>('/api/public/brands?page=0&size=100'),
-    serverFetch<CategoryResponseDTO[]>('/api/public/categories'),
+    serverFetch<PageResponse<BrandResponseDTO>>('/api/public/brands?page=0&size=100', { revalidate: 60, tags: [CATALOG_CACHE_TAG] }),
+    serverFetch<CategoryResponseDTO[]>('/api/public/categories', { revalidate: 60, tags: [CATALOG_CACHE_TAG] }),
   ])
 
   const brands = brandsRes?.content || []
@@ -177,160 +213,234 @@ export default async function ShopPage({ searchParams }: { searchParams: Promise
     candidateProducts = candidateProducts.filter(p => (p.price || p.startingPrice) <= effectiveMaxPrice! * 1.5)
   }
 
-  // Fetch full variant & spec details for candidate products
-  const candidateIds = candidateProducts.map(p => p.id)
-  const fullProducts = await fetchProductDetailsServer(candidateIds)
-  const detailsMap = new Map<string, ProductResponseDTO>()
-  fullProducts.forEach(fp => {
-    if (fp?.id) detailsMap.set(fp.id, fp)
-  })
+  const todayIndia = getIndiaDateKey()
+  const needsFullVariantDetails = Boolean(
+    parsedSearch?.ramGb ||
+    parsedSearch?.storageGb ||
+    parsedSearch?.is5G ||
+    parsedSearch?.isGaming ||
+    rawPriceBracket ||
+    effectiveMinPrice !== undefined ||
+    effectiveMaxPrice !== undefined
+  )
 
-  // Apply smart natural language filtering or standard filterCatalog
-  let productsResData: CatalogProduct[] = candidateProducts
-  if (parsedSearch) {
-    productsResData = filterCatalogWithSmartSearch(candidateProducts, parsedSearch, detailsMap)
-  } else if (rawPriceBracket) {
-    // When filtering by price bracket, keep candidate products so variant-level checks accurately decide inclusion
-    productsResData = candidateProducts
+  let shopCardItems: SerializedShopCardItem[] = []
+
+  if (needsFullVariantDetails) {
+    // Deep attribute / exact variant-price filters require variant specs
+    const candidateIds = candidateProducts.map(p => p.id)
+    const fullProducts = await fetchProductDetailsServer(candidateIds)
+    const detailsMap = new Map<string, ProductResponseDTO>()
+    fullProducts.forEach(fp => {
+      if (fp?.id) detailsMap.set(fp.id, fp)
+    })
+
+    let productsResData: CatalogProduct[] = candidateProducts
+    if (parsedSearch) {
+      productsResData = filterCatalogWithSmartSearch(candidateProducts, parsedSearch, detailsMap)
+    } else if (!rawPriceBracket) {
+      productsResData = filterCatalog(candidateProducts, {
+        brand: activeBrandObj ?? (brandQuery || null),
+        category: activeCategoryObj ?? (categoryQuery || null),
+        minPrice: effectiveMinPrice,
+        maxPrice: effectiveMaxPrice,
+      })
+    }
+
+    const allowedProductIds = new Set(productsResData.map(p => p.id))
+    const listInfoMap = new Map(productsResData.map(p => [p.id, p]))
+    const matchedFullProducts = fullProducts.filter(fp => allowedProductIds.has(fp.id))
+
+    const displayVariants = matchedFullProducts.flatMap(p => {
+      if (!p || !p.variants || p.variants.length === 0) return []
+
+      const filteredVariants = p.variants.filter(v => {
+        if (rawPriceBracket === 'below-15000') {
+          if (v.sellingPrice >= 15000) return false
+        } else if (rawPriceBracket === '15000-30000') {
+          if (v.sellingPrice < 15000 || v.sellingPrice > 30000) return false
+        } else if (rawPriceBracket === 'above-30000') {
+          if (v.sellingPrice <= 30000) return false
+        } else {
+          if (effectiveMinPrice !== undefined && v.sellingPrice < effectiveMinPrice) {
+            return false
+          }
+          if (effectiveMaxPrice !== undefined && v.sellingPrice > effectiveMaxPrice) {
+            return false
+          }
+        }
+
+        if (parsedSearch?.ramGb && !parsedSearch.isApple) {
+          let vRam: number | undefined
+          const ramSpec = v.specifications?.find(s => s.specKey.toLowerCase() === 'ram')?.specValue
+          vRam = extractRamValue(ramSpec)
+
+          if (!vRam && v.variantName) {
+            const match = v.variantName.match(/([0-9]+)\s*(?:gb|g)?\s*(?:\/|\+|,|\s+ram)/i)
+            if (match) vRam = parseInt(match[1], 10)
+            if (!vRam) vRam = extractRamValue(v.variantName)
+          }
+
+          if (!vRam && p.highlights) {
+            const ramHl = p.highlights.find(h => /ram/i.test(h?.text || ''))
+            vRam = extractRamValue(ramHl?.text)
+          }
+
+          if (vRam !== parsedSearch.ramGb) {
+            return false
+          }
+        }
+
+        if (parsedSearch?.storageGb) {
+          let vStorage: number | undefined
+          const romSpec = v.specifications?.find(s => {
+            const k = s.specKey.toLowerCase()
+            return k === 'rom' || k === 'storage' || k === 'internal storage'
+          })?.specValue
+          vStorage = extractStorageValue(romSpec)
+
+          if (!vStorage && v.variantName) {
+            const match = v.variantName.match(/(?:\/|\+|,|\s|^)\s*([0-9]+)\s*(gb|tb)\b/i)
+            if (match) {
+              const rawVal = parseInt(match[1], 10)
+              vStorage = match[2].toLowerCase() === 'tb' ? rawVal * 1024 : rawVal
+            }
+            if (!vStorage) vStorage = extractStorageValue(v.variantName)
+          }
+
+          if (!vStorage && p.highlights) {
+            const romHl = p.highlights.find(h => /rom|storage/i.test(h?.text || ''))
+            vStorage = extractStorageValue(romHl?.text)
+          }
+
+          if (vStorage !== parsedSearch.storageGb) {
+            return false
+          }
+        }
+
+        return true
+      })
+
+      if (filteredVariants.length === 0) return []
+
+      const variantNames = new Set<string>()
+      p.variants.forEach(v => {
+        const variantName = (v as typeof v & { variantName?: string }).variantName?.trim() || ''
+        if (variantName) {
+          variantNames.add(variantName.toLowerCase())
+        }
+      })
+
+      const variantsByColor = new Map<string, typeof filteredVariants[0]>()
+      filteredVariants.forEach(v => {
+        const color = v.color?.trim() || 'Default'
+        if (!variantsByColor.has(color)) {
+          variantsByColor.set(color, v)
+        }
+      })
+
+      const allColors = Array.from(variantsByColor.entries())
+      const shuffledColors = seededShuffle(allColors, `${p.id}-${todayIndia}-colors`)
+      const selectedColors = shuffledColors.slice(0, 2)
+
+      return selectedColors.map(([, v]): SerializedShopCardItem => {
+        const parentListInfo = listInfoMap.get(p.id)
+        const ramSpec = v.specifications?.find(s => s.specKey.toUpperCase() === 'RAM')?.specValue
+        const romSpec = v.specifications?.find(s => s.specKey.toUpperCase() === 'ROM' || s.specKey.toUpperCase() === 'STORAGE')?.specValue
+        const rawHighlights = parentListInfo?.highlights?.length
+          ? parentListInfo.highlights
+          : p.highlights?.length
+          ? p.highlights.map(h => h.text)
+          : [`Brand: ${p.brandName}`, `Category: ${p.categoryName}`, '1 Year Warranty']
+
+        return {
+          id: v.id,
+          imageUrl: optimizeCloudinaryUrl(
+            v.imageUrls?.[0] || v.images?.[0]?.url || parentListInfo?.primaryImageUrl || '/placeholder.png',
+            { width: 480 }
+          ),
+          title: p.name,
+          rating: p.avgRating || 4.5,
+          ratingsCount: p.totalReviews || 1200,
+          reviewsCount: Math.floor((p.totalReviews || 1200) / 10),
+          specifications: buildShopSpecsFromHighlights(rawHighlights, ramSpec, romSpec),
+          price: v.sellingPrice,
+          originalPrice: v.mrp || Math.round(v.sellingPrice * 1.2),
+          isAssured: true,
+          exchangeOffer: '5,000',
+          bankOffer: '10% off on Credit Cards',
+          href: `/product/${p.id}?variant=${v.id}`,
+          variantsCount: variantNames.size,
+          colorsCount: variantsByColor.size,
+        }
+      })
+    })
+
+    shopCardItems = seededShuffle(displayVariants, `shop-products-${todayIndia}`)
   } else {
-    productsResData = filterCatalog(candidateProducts, {
-      brand: activeBrandObj ?? (brandQuery || null),
-      category: activeCategoryObj ?? (categoryQuery || null),
-      minPrice: effectiveMinPrice,
-      maxPrice: effectiveMaxPrice,
+    // Fast path for default /shop, brand, category & text search: avoid N+1 fetching all 100+ full product trees
+    const productsResData: CatalogProduct[] = parsedSearch
+      ? filterCatalogWithSmartSearch(candidateProducts, parsedSearch, new Map())
+      : filterCatalog(candidateProducts, {
+          brand: activeBrandObj ?? (brandQuery || null),
+          category: activeCategoryObj ?? (categoryQuery || null),
+          minPrice: effectiveMinPrice,
+          maxPrice: effectiveMaxPrice,
+        })
+
+    const orderedProducts = seededShuffle(productsResData, `shop-products-${todayIndia}`)
+    // Fetch cached detail only for initial visible batch so first 24 items display rich RAM/ROM/color counts
+    const initialSliceIds = orderedProducts.slice(0, 24).map(p => p.id)
+    const initialFullProducts = initialSliceIds.length > 0 ? await fetchProductDetailsServer(initialSliceIds) : []
+    const detailsMap = new Map<string, ProductResponseDTO>()
+    initialFullProducts.forEach(fp => {
+      if (fp?.id) detailsMap.set(fp.id, fp)
+    })
+
+    shopCardItems = orderedProducts.map((p): SerializedShopCardItem => {
+      const full = detailsMap.get(p.id)
+      const activeVariant = full?.variants?.[0]
+      const ramSpec = activeVariant?.specifications?.find(s => s.specKey.toUpperCase() === 'RAM')?.specValue
+      const romSpec = activeVariant?.specifications?.find(s => s.specKey.toUpperCase() === 'ROM' || s.specKey.toUpperCase() === 'STORAGE')?.specValue
+
+      const variantNames = new Set<string>()
+      const colorNames = new Set<string>()
+      full?.variants?.forEach(v => {
+        if (v.variantName?.trim()) variantNames.add(v.variantName.trim().toLowerCase())
+        colorNames.add(v.color?.trim() || 'Default')
+      })
+
+      const rawHighlights = p.highlights?.length
+        ? p.highlights
+        : full?.highlights?.length
+        ? full.highlights.map(h => h.text)
+        : [`Brand: ${p.brandName || 'Branded'}`, `Category: ${p.categoryName || 'Smartphones'}`, '1 Year Warranty']
+
+      const price = activeVariant?.sellingPrice || p.startingPrice || p.price || 0
+      const originalPrice = activeVariant?.mrp || p.mrp || Math.round(price * 1.2)
+
+      return {
+        id: activeVariant ? `${p.id}-${activeVariant.id}` : p.id,
+        imageUrl: optimizeCloudinaryUrl(
+          activeVariant?.imageUrls?.[0] || activeVariant?.images?.[0]?.url || p.primaryImageUrl || '/placeholder.png',
+          { width: 480 }
+        ),
+        title: p.name,
+        rating: p.avgRating || full?.avgRating || 4.5,
+        ratingsCount: p.totalReviews || full?.totalReviews || 1200,
+        reviewsCount: Math.floor((p.totalReviews || full?.totalReviews || 1200) / 10),
+        specifications: buildShopSpecsFromHighlights(rawHighlights, ramSpec, romSpec),
+        price,
+        originalPrice,
+        isAssured: true,
+        exchangeOffer: '5,000',
+        bankOffer: '10% off on Credit Cards',
+        href: activeVariant ? `/product/${p.id}?variant=${activeVariant.id}` : `/product/${p.id}`,
+        variantsCount: variantNames.size || undefined,
+        colorsCount: colorNames.size || undefined,
+      }
     })
   }
-
-  const allowedProductIds = new Set(productsResData.map(p => p.id))
-  const matchedFullProducts = fullProducts.filter(fp => allowedProductIds.has(fp.id))
-
-  // Group variants by color to avoid showing every single storage option as a separate card
-  const todayIndia = getIndiaDateKey()
-
-  const displayVariants = matchedFullProducts.flatMap(p => {
-    if (!p || !p.variants || p.variants.length === 0) return []
-
-    // Apply structured filters (Price, RAM, Storage) at the variant level
-    const filteredVariants = p.variants.filter(v => {
-      // 1. Price check with exact mathematical conditions
-      if (rawPriceBracket === 'below-15000') {
-        // Below ₹15,000: strictly less than ₹15,000 (price < 15000)
-        if (v.sellingPrice >= 15000) return false
-      } else if (rawPriceBracket === '15000-30000') {
-        // ₹15,000 – ₹30,000: priced between ₹15,000 and ₹30,000 inclusive (price >= 15000 AND price <= 30000)
-        if (v.sellingPrice < 15000 || v.sellingPrice > 30000) return false
-      } else if (rawPriceBracket === 'above-30000') {
-        // Above ₹30,000: strictly greater than ₹30,000 (price > 30000)
-        if (v.sellingPrice <= 30000) return false
-      } else {
-        if (effectiveMinPrice !== undefined && v.sellingPrice < effectiveMinPrice) {
-          return false
-        }
-        if (effectiveMaxPrice !== undefined && v.sellingPrice > effectiveMaxPrice) {
-          return false
-        }
-      }
-
-      // 2. RAM check (skipped completely for Apple products)
-      if (parsedSearch?.ramGb && !parsedSearch.isApple) {
-        let vRam: number | undefined
-        const ramSpec = v.specifications?.find(s => s.specKey.toLowerCase() === 'ram')?.specValue
-        vRam = extractRamValue(ramSpec)
-
-        if (!vRam && v.variantName) {
-          const match = v.variantName.match(/([0-9]+)\s*(?:gb|g)?\s*(?:\/|\+|,|\s+ram)/i)
-          if (match) vRam = parseInt(match[1], 10)
-          if (!vRam) vRam = extractRamValue(v.variantName)
-        }
-
-        if (!vRam && p.highlights) {
-          const ramHl = p.highlights.find(h => /ram/i.test(h?.text || ''))
-          vRam = extractRamValue(ramHl?.text)
-        }
-
-        if (vRam !== parsedSearch.ramGb) {
-          return false
-        }
-      }
-
-      // 3. Storage / ROM check
-      if (parsedSearch?.storageGb) {
-        let vStorage: number | undefined
-        const romSpec = v.specifications?.find(s => {
-          const k = s.specKey.toLowerCase()
-          return k === 'rom' || k === 'storage' || k === 'internal storage'
-        })?.specValue
-        vStorage = extractStorageValue(romSpec)
-
-        if (!vStorage && v.variantName) {
-          const match = v.variantName.match(/(?:\/|\+|,|\s|^)\s*([0-9]+)\s*(gb|tb)\b/i)
-          if (match) {
-            const rawVal = parseInt(match[1], 10)
-            vStorage = match[2].toLowerCase() === 'tb' ? rawVal * 1024 : rawVal
-          }
-          if (!vStorage) vStorage = extractStorageValue(v.variantName)
-        }
-
-        if (!vStorage && p.highlights) {
-          const romHl = p.highlights.find(h => /rom|storage/i.test(h?.text || ''))
-          vStorage = extractStorageValue(romHl?.text)
-        }
-
-        if (vStorage !== parsedSearch.storageGb) {
-          return false
-        }
-      }
-
-      return true
-    })
-
-    if (filteredVariants.length === 0) return []
-
-    // 1. Count unique configurations
-    const variantNames = new Set<string>()
-    p.variants.forEach(v => {
-      const variantName = (v as typeof v & { variantName?: string }).variantName?.trim() || ''
-      if (variantName) {
-        variantNames.add(variantName.toLowerCase())
-      }
-    })
-    const variantCount = variantNames.size
-
-    // 2. Group by colour
-    const variantsByColor = new Map<string, typeof filteredVariants[0]>()
-    filteredVariants.forEach(v => {
-      const color = v.color?.trim() || 'Default'
-      if (!variantsByColor.has(color)) {
-        variantsByColor.set(color, v)
-      }
-    })
-
-    // 3. Shuffle colours DAILY
-    const allColors = Array.from(variantsByColor.entries())
-    const shuffledColors = seededShuffle(
-      allColors,
-      `${p.id}-${todayIndia}-colors`
-    )
-
-    // Only show maximum 2 colours on Shop
-    const selectedColors = shuffledColors.slice(0, 2)
-
-    // 4. Create cards
-    return selectedColors.map(([color, v]) => ({
-      ...v,
-      parentProduct: p,
-      parentListInfo: productsResData.find(pl => pl.id === p.id),
-      totalVariantsInProduct: variantCount,
-      totalColorsInProduct: variantsByColor.size,
-      displayColor: color,
-    }))
-  })
-
-  // 5. Shuffle COMPLETE PRODUCT LIST DAILY
-  const shuffledDisplayVariants = seededShuffle(
-    displayVariants,
-    `shop-products-${todayIndia}`
-  )
 
   const hasFilters = brandQuery || categoryQuery || searchQuery || minPriceQuery || maxPriceQuery || rawPriceBracket
 
@@ -420,7 +530,7 @@ export default async function ShopPage({ searchParams }: { searchParams: Promise
             <h1 className="mt-1 text-2xl sm:text-3xl font-black">
               {pageTitle}
             </h1>
-            <p className="mt-2 text-sm text-muted-foreground">{shuffledDisplayVariants.length} phones found</p>
+            <p className="mt-2 text-sm text-muted-foreground">{shopCardItems.length} phones found</p>
           </div>
 
           {/* Mobile Filter Button */}
@@ -488,13 +598,13 @@ export default async function ShopPage({ searchParams }: { searchParams: Promise
                 {activeBrandObj.name} Mobiles
               </h3>
               <span className="text-xs font-semibold text-muted-foreground">
-                {shuffledDisplayVariants.length} products
+                {shopCardItems.length} products
               </span>
             </div>
           )}
 
           {/* Products */}
-          {shuffledDisplayVariants.length === 0 ? (
+          {shopCardItems.length === 0 ? (
             <div className="col-span-full rounded-2xl border border-dashed border-border bg-card p-8 sm:p-12 text-center shadow-sm">
               <div className="mx-auto grid size-16 place-items-center rounded-2xl bg-muted/80 text-muted-foreground mb-4">
                 <FaMagnifyingGlass size={26} />
@@ -558,71 +668,7 @@ export default async function ShopPage({ searchParams }: { searchParams: Promise
               </div>
             </div>
           ) : (
-            <div className="flex flex-col gap-4 w-full">
-              {shuffledDisplayVariants.map(variant => {
-                const parent = variant.parentProduct;
-                const parentListInfo = variant.parentListInfo;
-                
-                // Extract RAM and ROM from variant specifications
-                const ramSpec = variant.specifications?.find(s => s.specKey.toUpperCase() === 'RAM')?.specValue;
-                const romSpec = variant.specifications?.find(s => s.specKey.toUpperCase() === 'ROM' || s.specKey.toUpperCase() === 'STORAGE')?.specValue;
-                
-                const rawHighlights = parentListInfo?.highlights?.length 
-                  ? parentListInfo.highlights 
-                  : parent.highlights?.length 
-                  ? parent.highlights.map(h => h.text) 
-                  : [`Brand: ${parent.brandName}`, `Category: ${parent.categoryName}`, "1 Year Warranty"];
-
-                const hasRamRomTemplate = rawHighlights.some(h => h.toLowerCase().includes('{ram}') || h.toLowerCase().includes('{rom}'));
-                
-                let dynamicSpecs = rawHighlights.map(h => {
-                  let text = h;
-                  if (text.toLowerCase().includes('{ram}') || text.toLowerCase().includes('{rom}')) {
-                     if (!ramSpec && !romSpec) return null;
-                     text = text.replace(/\{ram\}/i, ramSpec || '').replace(/\{rom\}/i, romSpec || '');
-                     
-                     // Cleanup if one is missing (e.g., "8GB RAM |  ROM")
-                     if (!ramSpec) text = text.replace(/RAM\s*\|\s*/i, '').replace(/\|\s*RAM/i, '');
-                     if (!romSpec) text = text.replace(/ROM\s*\|\s*/i, '').replace(/\|\s*ROM/i, '');
-                     
-                     // Final cleanup
-                     text = text.replace(/\|\s*$/, '').replace(/^\s*\|\s*/, '').trim();
-                  }
-                  return text;
-                }).filter(Boolean) as string[];
-
-                // If backend didn't use {ram}/{rom} templates, but we have the specs, prepend them
-                if (!hasRamRomTemplate && (ramSpec || romSpec)) {
-                  if (ramSpec && romSpec) {
-                    dynamicSpecs.unshift(`${ramSpec} RAM | ${romSpec} ROM`);
-                  } else if (ramSpec) {
-                    dynamicSpecs.unshift(`${ramSpec} RAM`);
-                  } else if (romSpec) {
-                    dynamicSpecs.unshift(`${romSpec} ROM`);
-                  }
-                }
-                
-                return (
-                  <ListProductCard 
-                    key={variant.id} 
-                    imageUrl={variant.imageUrls?.[0] || variant.images?.[0]?.url || parentListInfo?.primaryImageUrl || '/placeholder.png'}
-                    title={parent.name}
-                    rating={parent.avgRating || 4.5}
-                    ratingsCount={parent.totalReviews || 1200}
-                    reviewsCount={Math.floor((parent.totalReviews || 1200) / 10)}
-                    specifications={dynamicSpecs.slice(0, 5)}
-                    price={variant.sellingPrice}
-                    originalPrice={variant.mrp || Math.round(variant.sellingPrice * 1.2)}
-                    isAssured={true}
-                    exchangeOffer="5,000"
-                    bankOffer="10% off on Credit Cards"
-                    href={`/product/${parent.id}?variant=${variant.id}`}
-                    variantsCount={variant.totalVariantsInProduct}
-                    colorsCount={variant.totalColorsInProduct}
-                  />
-                );
-              })}
-            </div>
+            <ShopResultsList items={shopCardItems} />
           )}
         </div>
       </div>

@@ -54,18 +54,15 @@ import { getTrendingProductIds } from '@/lib/trendingStore'
 import { getProductRatingMap } from '@/lib/reviewStore'
 import { categorizeBanners, reconcileLayoutWithBanners } from '@/lib/bannerUtils'
 import { getHomepageLayout } from '@/lib/homepageLayoutStore'
+import { optimizeCloudinaryUrl } from '@/lib/imageUtils'
 import type { HomepageSectionConfig } from '@/lib/homepageLayoutTypes'
 
-export const dynamic = 'force-dynamic'
-export const revalidate = 0
+export const revalidate = 30
 
 export default async function HomePage() {
-  // Parallel SSR data fetching for all home page sections.
-  // ALL product data comes from the single catalog layer (lib/productCatalog.ts)
+  // Parallel SSR data fetching for all home page sections (tagged/revalidated every 30s or immediately on admin write).
   const [
     allPublicBanners,
-    heroSliderBanners,
-    dealBanner,
     storeSettings,
     faqs,
     brands,
@@ -74,27 +71,18 @@ export default async function HomePage() {
     newestProducts,
     reelsData,
   ] = await Promise.all([
-    serverFetch<BannerResponseDTO[]>('/api/public/banners', { noStore: true }),
-    serverFetch<BannerResponseDTO[]>('/api/public/banners?type=HERO_SLIDER', { noStore: true }),
-    serverFetch<BannerResponseDTO[]>('/api/public/banners?type=DEAL_OF_THE_DAY'),
-    serverFetch<StoreSettingResponseDTO>('/api/public/settings'),
-    serverFetch<FaqResponseDTO[]>('/api/public/faqs'),
-    serverFetch<PageResponse<BrandResponseDTO>>('/api/public/brands?page=0&size=20'),
-    serverFetch<CategoryResponseDTO[]>('/api/public/categories', { noStore: true }),
+    serverFetch<BannerResponseDTO[]>('/api/public/banners', { revalidate: 30 }),
+    serverFetch<StoreSettingResponseDTO>('/api/public/settings', { revalidate: 60 }),
+    serverFetch<FaqResponseDTO[]>('/api/public/faqs', { revalidate: 60 }),
+    serverFetch<PageResponse<BrandResponseDTO>>('/api/public/brands?page=0&size=20', { revalidate: 60 }),
+    serverFetch<CategoryResponseDTO[]>('/api/public/categories', { revalidate: 60 }),
     fetchCatalogServer(),
     fetchNewestServer(8),
-    serverFetch<InstagramReelResponseDTO[]>('/api/public/reels'),
+    serverFetch<InstagramReelResponseDTO[]>('/api/public/reels', { revalidate: 60 }),
   ])
 
-  // Combine and deduplicate banners
-  const bannerMap = new Map<string, BannerResponseDTO>()
-  for (const b of [...(allPublicBanners || []), ...(heroSliderBanners || [])]) {
-    if (b && b.id && !bannerMap.has(b.id)) {
-      bannerMap.set(b.id, b)
-    }
-  }
-
-  const allBannersList = Array.from(bannerMap.values())
+  const allBannersList = (allPublicBanners || []).filter(b => Boolean(b?.id))
+  const dealBanner = allBannersList.filter(b => b.bannerType === 'DEAL_OF_THE_DAY')
   const {
     singleBanners,
     gridSections,
@@ -209,8 +197,12 @@ export default async function HomePage() {
                   {cat.imageUrl ? (
                     <div className="h-16 w-16 sm:h-20 sm:w-20 shrink-0">
                       <img
-                        src={cat.imageUrl}
+                        src={optimizeCloudinaryUrl(cat.imageUrl, { width: 220 })}
                         alt={cat.name}
+                        width={80}
+                        height={80}
+                        loading="lazy"
+                        decoding="async"
                         className="h-full w-full object-contain drop-shadow-md transition-transform duration-500 group-hover:scale-110"
                       />
                     </div>

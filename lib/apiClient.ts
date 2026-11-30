@@ -52,8 +52,35 @@ const processQueue = (error: AxiosError | null, token: string | null = null) => 
   failedQueue = []
 }
 
+// Client-side in-flight deduplication + short-TTL memory cache for public GET endpoints
+const CLIENT_READ_TTL_MS = 30_000
+const clientReadCache = new Map<string, { value: Promise<AxiosResponse<any>>; expiresAt: number }>()
+
+function cachedClientGet<T>(
+  key: string,
+  fetcher: () => Promise<AxiosResponse<T>>,
+  ttlMs = CLIENT_READ_TTL_MS
+): Promise<AxiosResponse<T>> {
+  if (typeof window === 'undefined') return fetcher()
+  const now = Date.now()
+  const entry = clientReadCache.get(key)
+  if (entry && entry.expiresAt > now) {
+    return entry.value as Promise<AxiosResponse<T>>
+  }
+  const promise = fetcher().catch((err) => {
+    clientReadCache.delete(key)
+    throw err
+  })
+  clientReadCache.set(key, { value: promise, expiresAt: now + ttlMs })
+  return promise
+}
+
 axiosInstance.interceptors.response.use(
   (response: AxiosResponse) => {
+    const method = (response.config?.method || 'get').toLowerCase()
+    if (method !== 'get' && method !== 'head' && method !== 'options') {
+      clientReadCache.clear()
+    }
     // Every successful product write (product, variant, highlight, image, status)
     // purges the cached storefront catalog so pages never serve stale products.
     if (isProductMutation(response.config?.url, response.config?.method)) {
@@ -147,7 +174,9 @@ export const apiClient = {
 
   // --- Categories ---
   getCategories: () =>
-    axiosInstance.get<ApiResponse<CategoryResponseDTO[]>>('/api/public/categories'),
+    cachedClientGet('categories', () =>
+      axiosInstance.get<ApiResponse<CategoryResponseDTO[]>>('/api/public/categories')
+    ),
 
   getCategoryById: (id: string) =>
     axiosInstance.get<ApiResponse<CategoryResponseDTO>>(`/api/public/categories/${id}`),
@@ -163,7 +192,9 @@ export const apiClient = {
 
   // --- Brands ---
   getBrands: (page = 0, size = 50) =>
-    axiosInstance.get<ApiResponse<PageResponse<BrandResponseDTO>>>(`/api/public/brands?page=${page}&size=${size}`),
+    cachedClientGet(`brands:${page}:${size}`, () =>
+      axiosInstance.get<ApiResponse<PageResponse<BrandResponseDTO>>>(`/api/public/brands?page=${page}&size=${size}`)
+    ),
 
   getBrandById: (id: string) =>
     axiosInstance.get<ApiResponse<BrandResponseDTO>>(`/api/public/brands/${id}`),
@@ -185,8 +216,10 @@ export const apiClient = {
   // catalog is required — a single `page=0&size=50` request only ever returns
   // the first (oldest) products.
   getProducts: (page = 0, size = 20, sort?: string) =>
-    axiosInstance.get<ApiResponse<PageResponse<ProductListResponseDTO>>>(
-      `/api/public/products?page=${page}&size=${size}${sort ? `&sort=${encodeURIComponent(sort)}` : ''}`
+    cachedClientGet(`products:${page}:${size}:${sort || ''}`, () =>
+      axiosInstance.get<ApiResponse<PageResponse<ProductListResponseDTO>>>(
+        `/api/public/products?page=${page}&size=${size}${sort ? `&sort=${encodeURIComponent(sort)}` : ''}`
+      )
     ),
 
   getProductById: (id: string) =>
@@ -743,7 +776,9 @@ export const apiClient = {
 
   // --- Store Settings ---
   getPublicStoreSettings: () =>
-    axiosInstance.get<ApiResponse<import('./types').StoreSettingResponseDTO>>('/api/public/settings'),
+    cachedClientGet('public-settings', () =>
+      axiosInstance.get<ApiResponse<import('./types').StoreSettingResponseDTO>>('/api/public/settings')
+    ),
 
   getAdminStoreSettings: () =>
     axiosInstance.get<ApiResponse<import('./types').StoreSettingResponseDTO>>('/api/admin/settings'),

@@ -5,6 +5,7 @@ import Link from 'next/link'
 import { FaFire, FaChevronLeft, FaChevronRight } from 'react-icons/fa6'
 import type { BannerResponseDTO } from '@/lib/types'
 import { parseBanner } from '@/lib/bannerUtils'
+import { optimizeCloudinaryUrl } from '@/lib/imageUtils'
 
 interface HeroCarouselProps {
   banners: BannerResponseDTO[]
@@ -55,43 +56,47 @@ export function HeroCarousel({ banners, className }: HeroCarouselProps) {
   const [aspectRatios, setAspectRatios] = useState<Record<number, SlideRatios>>({})
   const touchStartX = useRef<number | null>(null)
 
-  // Pre-load all desktop & mobile banner images and detect their separate natural aspect ratios
+  // Pre-load secondary slide ratios after slide 0 paints so initial LCP gets 100% bandwidth
   useEffect(() => {
     let cancelled = false
-    setAspectRatios({})
+    if (activeBanners.length <= 1) return
 
-    activeBanners.forEach((banner, index) => {
-      if (banner.imageUrl) {
-        const img = new Image()
-        img.onload = () => {
-          if (!cancelled && img.naturalWidth > 0 && img.naturalHeight > 0) {
-            const ratio = img.naturalWidth / img.naturalHeight
-            setAspectRatios((prev) => ({
-              ...prev,
-              [index]: { ...prev[index], desktop: ratio },
-            }))
+    const timer = setTimeout(() => {
+      activeBanners.slice(1).forEach((banner, idxOffset) => {
+        const index = idxOffset + 1
+        if (banner.imageUrl) {
+          const img = new Image()
+          img.onload = () => {
+            if (!cancelled && img.naturalWidth > 0 && img.naturalHeight > 0) {
+              const ratio = img.naturalWidth / img.naturalHeight
+              setAspectRatios((prev) => ({
+                ...prev,
+                [index]: { ...prev[index], desktop: ratio },
+              }))
+            }
           }
+          img.src = optimizeCloudinaryUrl(banner.imageUrl, { width: 1600 })
         }
-        img.src = banner.imageUrl
-      }
 
-      if (banner.mobileImageUrl) {
-        const mobImg = new Image()
-        mobImg.onload = () => {
-          if (!cancelled && mobImg.naturalWidth > 0 && mobImg.naturalHeight > 0) {
-            const ratio = mobImg.naturalWidth / mobImg.naturalHeight
-            setAspectRatios((prev) => ({
-              ...prev,
-              [index]: { ...prev[index], mobile: ratio },
-            }))
+        if (banner.mobileImageUrl) {
+          const mobImg = new Image()
+          mobImg.onload = () => {
+            if (!cancelled && mobImg.naturalWidth > 0 && mobImg.naturalHeight > 0) {
+              const ratio = mobImg.naturalWidth / mobImg.naturalHeight
+              setAspectRatios((prev) => ({
+                ...prev,
+                [index]: { ...prev[index], mobile: ratio },
+              }))
+            }
           }
+          mobImg.src = optimizeCloudinaryUrl(banner.mobileImageUrl, { width: 900 })
         }
-        mobImg.src = banner.mobileImageUrl
-      }
-    })
+      })
+    }, 1200)
 
     return () => {
       cancelled = true
+      clearTimeout(timer)
     }
   }, [activeBanners])
 
@@ -195,13 +200,14 @@ export function HeroCarousel({ banners, className }: HeroCarouselProps) {
         <BannerLinkWrapper href={single.linkUrl} className="block w-full">
           <picture className="block w-full">
             {single.mobileImageUrl && (
-              <source media="(max-width: 639px)" srcSet={single.mobileImageUrl} />
+              <source media="(max-width: 639px)" srcSet={optimizeCloudinaryUrl(single.mobileImageUrl, { width: 900 })} />
             )}
             <img
-              src={single.imageUrl}
+              src={optimizeCloudinaryUrl(single.imageUrl, { width: 1600 })}
               alt={single.title || 'Manoj Mobiles Hero Banner'}
               className="w-full h-auto block object-contain"
               loading="eager"
+              fetchPriority="high"
             />
           </picture>
         </BannerLinkWrapper>
@@ -243,8 +249,8 @@ export function HeroCarousel({ banners, className }: HeroCarouselProps) {
         style={
           activeIsImageOnly
             ? ({
-                '--hero-aspect-mobile': mobileRatio ? String(mobileRatio) : 'auto',
-                '--hero-aspect-desktop': desktopRatio ? String(desktopRatio) : 'auto',
+                '--hero-aspect-mobile': mobileRatio ? String(mobileRatio) : '16 / 9',
+                '--hero-aspect-desktop': desktopRatio ? String(desktopRatio) : '3.2 / 1',
               } as React.CSSProperties)
             : undefined
         }
@@ -281,13 +287,15 @@ export function HeroCarousel({ banners, className }: HeroCarouselProps) {
                   <BannerLinkWrapper href={banner.linkUrl} className="block w-full h-full">
                     <picture className="block w-full h-full">
                       {banner.mobileImageUrl && (
-                        <source media="(max-width: 639px)" srcSet={banner.mobileImageUrl} />
+                        <source media="(max-width: 639px)" srcSet={optimizeCloudinaryUrl(banner.mobileImageUrl, { width: 900 })} />
                       )}
                       <img
-                        src={banner.imageUrl}
+                        src={optimizeCloudinaryUrl(banner.imageUrl, { width: 1600 })}
                         alt={banner.title || `Banner ${index + 1}`}
                         className="w-full h-full object-contain object-center block"
-                        loading="eager"
+                        loading={index === 0 ? 'eager' : 'lazy'}
+                        fetchPriority={index === 0 ? 'high' : 'auto'}
+                        decoding="async"
                         onLoad={(e) => {
                           const img = e.currentTarget
                           if (img.naturalWidth > 0 && img.naturalHeight > 0) {
@@ -352,10 +360,10 @@ export function HeroCarousel({ banners, className }: HeroCarouselProps) {
           {activeIsImageOnly && (
             <picture className="invisible block w-full pointer-events-none select-none">
               {activeBanner?.mobileImageUrl && (
-                <source media="(max-width: 639px)" srcSet={activeBanner.mobileImageUrl} />
+                <source media="(max-width: 639px)" srcSet={optimizeCloudinaryUrl(activeBanner.mobileImageUrl, { width: 900 })} />
               )}
               <img
-                src={activeBanner?.imageUrl}
+                src={optimizeCloudinaryUrl(activeBanner?.imageUrl, { width: 1600 })}
                 alt=""
                 aria-hidden="true"
                 className="w-full h-auto block"

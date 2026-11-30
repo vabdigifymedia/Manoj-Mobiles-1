@@ -439,6 +439,7 @@ export default function CheckoutPage() {
   }
 
   const handlePlaceOrder = async () => {
+    if (placingOrder) return
     if (!validateCustomerAndAddressStep()) return
 
     const chosenAddress = addresses.find(a => a.id === selectedAddressId)

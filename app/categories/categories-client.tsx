@@ -22,6 +22,7 @@ import { useStore } from '@/components/store-provider'
 import { SearchOverlay } from '@/components/search-overlay'
 import { resolveBrandsForCategory } from '@/lib/categoryNavigation'
 import { normalizeKey } from '@/lib/productCatalog'
+import { optimizeCloudinaryUrl } from '@/lib/imageUtils'
 
 interface CategoriesClientProps {
   categories: CategoryResponseDTO[]
@@ -224,9 +225,11 @@ export function CategoriesClient({
                     >
                       {hasImage ? (
                         <img
-                          src={category.imageUrl!}
+                          src={optimizeCloudinaryUrl(category.imageUrl!, { width: 160 })}
                           alt={category.name}
                           className="h-full w-full object-contain"
+                          loading="lazy"
+                          decoding="async"
                           onError={() =>
                             setBrokenCatImages(prev => ({ ...prev, [key]: true }))
                           }
@@ -311,10 +314,11 @@ export function CategoriesClient({
                           <div className="w-full aspect-[16/10] rounded-lg bg-white border border-slate-100 dark:border-zinc-200/80 p-2 sm:p-2.5 flex items-center justify-center overflow-hidden">
                             {showImg ? (
                               <img
-                                src={brand.logoUrl!}
+                                src={optimizeCloudinaryUrl(brand.logoUrl!, { width: 240 })}
                                 alt={`${brand.name} logo`}
                                 className="max-h-full max-w-full w-auto h-auto object-contain transition-transform duration-200 group-hover:scale-105"
                                 loading="lazy"
+                                decoding="async"
                                 onError={() =>
                                   setBrokenBrandImages(prev => ({ ...prev, [brandKey]: true }))
                                 }

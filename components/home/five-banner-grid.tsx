@@ -1,9 +1,10 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState } from 'react'
 import Link from 'next/link'
 import type { BannerResponseDTO } from '@/lib/types'
 import { parseBanner } from '@/lib/bannerUtils'
+import { optimizeCloudinaryUrl } from '@/lib/imageUtils'
 
 interface FiveBannerGridProps {
   banners: BannerResponseDTO[]
@@ -37,7 +38,7 @@ function GridBannerCard({
     >
       <picture className="block w-full h-full">
         {banner.mobileImageUrl && (
-          <source media="(max-width: 639px)" srcSet={banner.mobileImageUrl} />
+          <source media="(max-width: 639px)" srcSet={optimizeCloudinaryUrl(banner.mobileImageUrl, { width: 700 })} />
         )}
         {/*
           Dynamic Image Display Fix:
@@ -45,10 +46,11 @@ function GridBannerCard({
           fills the card 100% from edge to edge with zero white borders and zero cropping.
         */}
         <img
-          src={banner.imageUrl}
+          src={optimizeCloudinaryUrl(banner.imageUrl, { width: 900 })}
           alt={banner.title || 'Special Promotion'}
           className="w-full h-full object-contain object-center block transition-transform duration-500 ease-out group-hover:scale-[1.01]"
           loading={priority ? 'eager' : 'lazy'}
+          decoding="async"
           onLoad={(e) => {
             const img = e.currentTarget
             if (img.naturalWidth > 0 && img.naturalHeight > 0) {
@@ -96,21 +98,7 @@ export function FiveBannerGrid({ banners, title, className }: FiveBannerGridProp
     5: 0.873, // Default vertical/portrait ratio (1100x1260)
   })
 
-  // Pre-probe dimensions of all banners on mount
-  useEffect(() => {
-    parsed.forEach((b) => {
-      const pos = b.gridPosition || 1
-      if (!b.imageUrl) return
-      const img = new Image()
-      img.onload = () => {
-        if (img.naturalWidth > 0 && img.naturalHeight > 0) {
-          const ratio = img.naturalWidth / img.naturalHeight
-          setAspectRatios((prev) => ({ ...prev, [pos]: ratio }))
-        }
-      }
-      img.src = b.imageUrl
-    })
-  }, [parsed])
+  // Dimensions are updated via <img> onLoad so native loading="lazy" avoids eager below-fold downloads.
 
   if (parsed.length === 0) {
     return null

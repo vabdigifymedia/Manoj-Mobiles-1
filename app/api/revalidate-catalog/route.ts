@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { revalidatePath, revalidateTag } from 'next/cache'
 import { CATALOG_CACHE_TAG } from '@/lib/productCache'
+import { invalidateCatalogMemoryCache } from '@/lib/productCatalog'
 
 /**
  * POST /api/revalidate-catalog
@@ -22,6 +23,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ revalidated: false, message: 'Admin token required' }, { status: 401 })
   }
 
+  invalidateCatalogMemoryCache()
   revalidateTag(CATALOG_CACHE_TAG, 'max')
   revalidatePath('/', 'page')
   revalidatePath('/shop', 'page')

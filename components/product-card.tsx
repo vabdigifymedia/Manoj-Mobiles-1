@@ -4,6 +4,7 @@ import React from 'react'
 import { useRouter } from 'next/navigation'
 import { FaHeart, FaTruck, FaRegHeart, FaStar, FaStarHalfStroke, FaRegStar } from 'react-icons/fa6'
 import { formatINR } from '@/lib/apiClient'
+import { optimizeCloudinaryUrl } from '@/lib/imageUtils'
 import { useStore } from './store-provider'
 import type { ProductListResponseDTO } from '@/lib/types'
 
@@ -125,16 +126,17 @@ export function ProductCard({ product, hideHeart }: { product: ProductListRespon
   const primaryColor = (product as any).color || (colorList.length > 0 ? colorList[0] : null)
 
   const productUrl = `/product/${product.id}`
+  const cardImageUrl = optimizeCloudinaryUrl(product.primaryImageUrl, { width: 500 }) || '/placeholder.png'
 
   // Instant navigation handler when clicking anywhere on the card
-  const handleCardClick = (e: React.MouseEvent) => {
-    // Navigate immediately without delay
+  const handleCardClick = () => {
     router.push(productUrl)
   }
 
   return (
-    <article 
+    <article
       onClick={handleCardClick}
+      onMouseEnter={() => router.prefetch(productUrl)}
       className="group relative flex flex-col h-full rounded-2xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 transition-all duration-300 hover:-translate-y-1 hover:shadow-xl hover:border-blue-200 dark:hover:border-blue-900/50 cursor-pointer overflow-hidden font-sans"
     >
       {/* Badges Container */}
@@ -174,8 +176,12 @@ export function ProductCard({ product, hideHeart }: { product: ProductListRespon
       {/* Product Image — Clickable with Smooth Zoom Hover */}
       <div className="relative w-full h-[240px] sm:h-[280px] shrink-0 bg-white dark:bg-zinc-950 p-4 sm:p-5 flex items-center justify-center overflow-hidden">
         <img 
-          src={product.primaryImageUrl || '/placeholder.png'} 
-          alt={product.name} 
+          src={cardImageUrl} 
+          alt={product.name}
+          width={320}
+          height={320}
+          loading="lazy"
+          decoding="async"
           className="w-full h-full object-contain object-center transition-transform duration-300 ease-out group-hover:scale-105" 
         />
       </div>

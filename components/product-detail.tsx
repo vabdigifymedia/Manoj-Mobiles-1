@@ -15,6 +15,7 @@ import { ProductFeatureImages } from './product-detail-feature-images'
 import { ProductSuggestedPhones } from './product-detail-suggested-phones'
 import { motion, AnimatePresence } from 'framer-motion'
 import { parseRamRomFromText } from '@/lib/utils'
+import { optimizeCloudinaryUrl } from '@/lib/imageUtils'
 import { ImageWithMagnifier } from '@/components/ui/image-magnifier'
 import { ImageLightbox } from '@/components/ui/image-lightbox'
 
@@ -284,7 +285,7 @@ export function ProductDetailClient({ product: initialProduct }: { product: Prod
           <div className="hidden lg:flex flex-col gap-4">
             <div className="relative overflow-hidden rounded-3xl bg-[#F4F4F5] p-6 dark:bg-white">
               <ImageWithMagnifier
-                src={selectedImage || primaryImage}
+                src={optimizeCloudinaryUrl(selectedImage || primaryImage, { width: 1000 })}
                 alt={product.name}
                 className="aspect-square w-full"
                 imageClassName="aspect-square w-full object-contain mix-blend-multiply dark:mix-blend-normal"
@@ -313,9 +314,11 @@ export function ProductDetailClient({ product: initialProduct }: { product: Prod
                     }`}
                   >
                     <img
-                      src={url}
+                      src={optimizeCloudinaryUrl(url, { width: 160 })}
                       alt={`${product.name} thumbnail ${idx + 1}`}
                       className="h-full w-full object-contain mix-blend-multiply dark:mix-blend-normal"
+                      loading="lazy"
+                      decoding="async"
                     />
                   </button>
                 ))}
@@ -343,7 +346,7 @@ export function ProductDetailClient({ product: initialProduct }: { product: Prod
                   allImages.map((url, idx) => (
                     <div key={idx} className="w-full shrink-0 p-4 md:p-6">
                       <ImageWithMagnifier
-                        src={url}
+                        src={optimizeCloudinaryUrl(url, { width: 900 })}
                         alt={`${product.name} ${idx + 1}`}
                         className="aspect-square w-full"
                         imageClassName="aspect-square w-full object-contain mix-blend-multiply dark:mix-blend-normal"
@@ -360,7 +363,7 @@ export function ProductDetailClient({ product: initialProduct }: { product: Prod
                 ) : (
                   <div className="w-full shrink-0 p-4 md:p-6">
                     <ImageWithMagnifier
-                      src={primaryImage}
+                      src={optimizeCloudinaryUrl(primaryImage, { width: 900 })}
                       alt={product.name}
                       className="aspect-square w-full"
                       imageClassName="aspect-square w-full object-contain mix-blend-multiply dark:mix-blend-normal"

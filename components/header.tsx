@@ -47,8 +47,12 @@ import { useAuth } from '@/lib/auth-context'
 import { apiClient } from '@/lib/apiClient'
 import type { ProductListResponseDTO, BrandResponseDTO, CategoryResponseDTO, StoreSettingResponseDTO } from '@/lib/types'
 import { type SearchSuggestionItem, POPULAR_SEARCH_SUGGESTIONS } from '@/lib/smartSearch'
+import { optimizeCloudinaryUrl } from '@/lib/imageUtils'
 import { SearchOverlay } from './search-overlay'
 import { BrandLogo } from '@/components/brand-logo'
+
+const CLIENT_SEARCH_CACHE = new Map<string, { data: any; expiresAt: number }>()
+const CLIENT_SEARCH_CACHE_TTL_MS = 20_000
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -618,37 +622,74 @@ export function Header() {
     }
   }, [logoUrl])
 
-  // Search Debounce
+  // Close search dropdown cleanly when navigating to a new route
+  useEffect(() => {
+    setShowSearchDropdown(false)
+  }, [pathname])
+
+  // Search Debounce (180ms for crisp feel without flooding API)
   useEffect(() => {
     const timer = setTimeout(() => {
       setDebouncedQuery(searchQuery)
-    }, 280)
+    }, 180)
     return () => clearTimeout(timer)
   }, [searchQuery])
 
-  // Smart Search Fetch
+  // Smart Search Fetch with AbortController, client cache & route prefetching
   useEffect(() => {
-    if (debouncedQuery.trim().length > 0) {
-      setIsSearching(true)
-      fetch(`/api/smart-search?q=${encodeURIComponent(debouncedQuery.trim())}&limit=5`)
-        .then(res => res.json())
-        .then(data => {
-          if (data) {
-            setSearchResults(data.products || [])
-            setSmartSuggestions(data.suggestions || [])
-            setSmartBrands(data.brands || [])
-            setSmartCategories(data.categories || [])
-          }
-          setIsSearching(false)
-        })
-        .catch(() => setIsSearching(false))
-    } else {
+    const q = debouncedQuery.trim()
+    if (q.length === 0) {
       setSearchResults([])
       setSmartSuggestions(POPULAR_SEARCH_SUGGESTIONS.slice(0, 5))
       setSmartBrands([])
       setSmartCategories([])
+      setIsSearching(false)
+      return
     }
-  }, [debouncedQuery])
+
+    const cacheKey = q.toLowerCase()
+    const cached = CLIENT_SEARCH_CACHE.get(cacheKey)
+    if (cached && cached.expiresAt > Date.now()) {
+      const data = cached.data
+      setSearchResults(data.products || [])
+      setSmartSuggestions(data.suggestions || [])
+      setSmartBrands(data.brands || [])
+      setSmartCategories(data.categories || [])
+      setIsSearching(false)
+      ;(data.products || []).slice(0, 4).forEach((p: ProductListResponseDTO) => {
+        if (p?.id) router.prefetch(`/product/${p.id}`)
+      })
+      return
+    }
+
+    const controller = new AbortController()
+    setIsSearching(true)
+    fetch(`/api/smart-search?q=${encodeURIComponent(q)}&limit=5`, { signal: controller.signal })
+      .then(res => res.json())
+      .then(data => {
+        if (controller.signal.aborted || !data) return
+        CLIENT_SEARCH_CACHE.set(cacheKey, { data, expiresAt: Date.now() + CLIENT_SEARCH_CACHE_TTL_MS })
+        if (CLIENT_SEARCH_CACHE.size > 40) {
+          const oldest = CLIENT_SEARCH_CACHE.keys().next().value
+          if (oldest !== undefined) CLIENT_SEARCH_CACHE.delete(oldest)
+        }
+        setSearchResults(data.products || [])
+        setSmartSuggestions(data.suggestions || [])
+        setSmartBrands(data.brands || [])
+        setSmartCategories(data.categories || [])
+        setIsSearching(false)
+        ;(data.products || []).slice(0, 4).forEach((p: ProductListResponseDTO) => {
+          if (p?.id) router.prefetch(`/product/${p.id}`)
+        })
+      })
+      .catch((err) => {
+        if (err?.name !== 'AbortError') {
+          setIsSearching(false)
+        }
+      })
+
+    return () => controller.abort()
+  }, [debouncedQuery, router])
 
   // Handle outside click for search dropdown, mega menu and category dropdowns
   useEffect(() => {
@@ -843,8 +884,16 @@ export function Header() {
 
                 {/* Smart Search Dropdown */}
                 {showSearchDropdown && (
-                  <div className="absolute top-full mt-2 w-full bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-2xl shadow-2xl overflow-hidden z-[100] flex flex-col animate-in fade-in-50 duration-150">
-                    {isSearching ? (
+                  <div
+                    onMouseDown={(e) => {
+                      // Prevent input blur from shifting/closing dropdown mid-click
+                      if ((e.target as HTMLElement)?.closest('a, button')) {
+                        e.preventDefault()
+                      }
+                    }}
+                    className="absolute top-full mt-2 w-full bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-2xl shadow-2xl overflow-hidden z-[100] flex flex-col animate-in fade-in-50 duration-150"
+                  >
+                    {isSearching && searchResults.length === 0 && smartSuggestions.length === 0 && smartBrands.length === 0 && smartCategories.length === 0 ? (
                       <div className="p-4 text-center text-sm text-slate-500 dark:text-zinc-400 font-medium flex items-center justify-center gap-2">
                         <div className="size-4 animate-spin rounded-full border-2 border-blue-600 border-t-transparent" />
                         <span>Searching catalog...</span>
@@ -954,9 +1003,9 @@ export function Header() {
                                   <Link
                                     key={product.id}
                                     href={`/product/${product.id}`}
+                                    onMouseEnter={() => router.prefetch(`/product/${product.id}`)}
                                     onClick={() => {
                                       setShowSearchDropdown(false)
-                                      setSearchQuery('')
                                     }}
                                     className="flex items-center gap-3 p-2 hover:bg-slate-50 dark:hover:bg-zinc-800/60 rounded-xl transition-colors group"
                                   >

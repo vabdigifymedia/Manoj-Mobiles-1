@@ -1,9 +1,10 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState } from 'react'
 import Link from 'next/link'
 import type { BannerResponseDTO } from '@/lib/types'
 import { parseBanner } from '@/lib/bannerUtils'
+import { optimizeCloudinaryUrl } from '@/lib/imageUtils'
 
 interface SinglePromotionalBannerProps {
   banner: BannerResponseDTO | null
@@ -43,18 +44,6 @@ export function SinglePromotionalBanner({ banner, className }: SinglePromotional
 
   const parsed = parseBanner(banner)
 
-  // Automatically detect the uploaded image's natural dimensions and aspect ratio
-  useEffect(() => {
-    if (!parsed.imageUrl) return
-    const img = new Image()
-    img.onload = () => {
-      if (img.naturalWidth > 0 && img.naturalHeight > 0) {
-        setAspectRatio(img.naturalWidth / img.naturalHeight)
-      }
-    }
-    img.src = parsed.imageUrl
-  }, [parsed.imageUrl])
-
   return (
     <section className={`mx-auto max-w-[1440px] px-4 sm:px-6 lg:px-8 xl:px-10 py-3 sm:py-4 ${className || ''}`}>
       <div
@@ -66,20 +55,14 @@ export function SinglePromotionalBanner({ banner, className }: SinglePromotional
         <BannerLink href={parsed.linkUrl} className="block w-full h-full group/link">
           <picture className="block w-full h-full">
             {parsed.mobileImageUrl && (
-              <source media="(max-width: 639px)" srcSet={parsed.mobileImageUrl} />
+              <source media="(max-width: 639px)" srcSet={optimizeCloudinaryUrl(parsed.mobileImageUrl, { width: 900 })} />
             )}
-            {/*
-              Dynamic Image Sizing:
-              - Full available content width
-              - Container height automatically matches the image's original aspect ratio
-              - Zero cropping from top, bottom, left or right
-              - Responsive across desktop, tablet, and mobile
-            */}
             <img
-              src={parsed.imageUrl}
+              src={optimizeCloudinaryUrl(parsed.imageUrl, { width: 1500 })}
               alt={parsed.title || 'Promotional Offer'}
               className="w-full h-auto max-h-full block object-contain object-center transition-transform duration-500 ease-out group-hover/link:scale-[1.006]"
               loading="lazy"
+              decoding="async"
               onLoad={(e) => {
                 const img = e.currentTarget
                 if (img.naturalWidth && img.naturalHeight) {

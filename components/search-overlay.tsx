@@ -6,7 +6,11 @@ import { FaXmark, FaArrowLeft, FaMagnifyingGlass, FaArrowTrendUp } from 'react-i
 import { apiClient } from '@/lib/apiClient'
 import type { ProductListResponseDTO, BrandResponseDTO, CategoryResponseDTO } from '@/lib/types'
 import { type SearchSuggestionItem, POPULAR_SEARCH_SUGGESTIONS } from '@/lib/smartSearch'
+import { optimizeCloudinaryUrl } from '@/lib/imageUtils'
 import Link from 'next/link'
+
+const OVERLAY_SEARCH_CACHE = new Map<string, { data: any; expiresAt: number }>()
+const OVERLAY_SEARCH_CACHE_TTL_MS = 20_000
 
 interface SearchOverlayProps {
   open: boolean
@@ -37,35 +41,65 @@ export function SearchOverlay({ open, onClose }: SearchOverlayProps) {
     }
   }, [open])
 
-  // Debounce the query
+  // Debounce the query (180ms)
   useEffect(() => {
-    const timer = setTimeout(() => setDebouncedQuery(query), 300)
+    const timer = setTimeout(() => setDebouncedQuery(query), 180)
     return () => clearTimeout(timer)
   }, [query])
 
-  // Fetch search results via smart search API
+  // Fetch search results via smart search API with AbortController + client cache
   useEffect(() => {
-    if (debouncedQuery.trim().length > 0) {
-      setIsSearching(true)
-      fetch(`/api/smart-search?q=${encodeURIComponent(debouncedQuery.trim())}&limit=8`)
-        .then(res => res.json())
-        .then(data => {
-          if (data) {
-            setResults(data.products || [])
-            setSmartSuggestions(data.suggestions || [])
-            setSmartBrands(data.brands || [])
-            setSmartCategories(data.categories || [])
-          }
-          setIsSearching(false)
-        })
-        .catch(() => setIsSearching(false))
-    } else {
+    const q = debouncedQuery.trim()
+    if (q.length === 0) {
       setResults([])
       setSmartSuggestions(POPULAR_SEARCH_SUGGESTIONS)
       setSmartBrands([])
       setSmartCategories([])
+      setIsSearching(false)
+      return
     }
-  }, [debouncedQuery])
+
+    const cacheKey = q.toLowerCase()
+    const cached = OVERLAY_SEARCH_CACHE.get(cacheKey)
+    if (cached && cached.expiresAt > Date.now()) {
+      const data = cached.data
+      setResults(data.products || [])
+      setSmartSuggestions(data.suggestions || [])
+      setSmartBrands(data.brands || [])
+      setSmartCategories(data.categories || [])
+      setIsSearching(false)
+      ;(data.products || []).slice(0, 4).forEach((p: ProductListResponseDTO) => {
+        if (p?.id) router.prefetch(`/product/${p.id}`)
+      })
+      return
+    }
+
+    const controller = new AbortController()
+    setIsSearching(true)
+    fetch(`/api/smart-search?q=${encodeURIComponent(q)}&limit=8`, { signal: controller.signal })
+      .then(res => res.json())
+      .then(data => {
+        if (controller.signal.aborted || !data) return
+        OVERLAY_SEARCH_CACHE.set(cacheKey, { data, expiresAt: Date.now() + OVERLAY_SEARCH_CACHE_TTL_MS })
+        if (OVERLAY_SEARCH_CACHE.size > 40) {
+          const oldest = OVERLAY_SEARCH_CACHE.keys().next().value
+          if (oldest !== undefined) OVERLAY_SEARCH_CACHE.delete(oldest)
+        }
+        setResults(data.products || [])
+        setSmartSuggestions(data.suggestions || [])
+        setSmartBrands(data.brands || [])
+        setSmartCategories(data.categories || [])
+        setIsSearching(false)
+        ;(data.products || []).slice(0, 4).forEach((p: ProductListResponseDTO) => {
+          if (p?.id) router.prefetch(`/product/${p.id}`)
+        })
+      })
+      .catch((err) => {
+        if (err?.name !== 'AbortError') setIsSearching(false)
+      })
+
+    return () => controller.abort()
+  }, [debouncedQuery, router])
 
   // Close on escape
   useEffect(() => {
@@ -75,9 +109,8 @@ export function SearchOverlay({ open, onClose }: SearchOverlayProps) {
   }, [open, onClose])
 
   const handleNavigate = (url: string) => {
-    onClose()
-    setQuery('')
     router.push(url)
+    onClose()
   }
 
   if (!open) return null
@@ -168,7 +201,7 @@ export function SearchOverlay({ open, onClose }: SearchOverlayProps) {
               </div>
             </div>
           </div>
-        ) : isSearching ? (
+        ) : isSearching && results.length === 0 && smartSuggestions.length === 0 && smartBrands.length === 0 && smartCategories.length === 0 ? (
           <div className="flex items-center justify-center py-12">
             <div className="size-6 animate-spin rounded-full border-2 border-primary border-t-transparent" />
           </div>
@@ -232,7 +265,7 @@ export function SearchOverlay({ open, onClose }: SearchOverlayProps) {
                     className="w-full flex items-center gap-3 p-2.5 rounded-xl hover:bg-muted transition-colors active:scale-[.98]"
                   >
                     {b.logoUrl ? (
-                      <img src={b.logoUrl} alt={b.name} className="size-9 object-contain bg-background rounded-lg p-1 mix-blend-multiply dark:mix-blend-normal" />
+                      <img src={optimizeCloudinaryUrl(b.logoUrl, { width: 120 })} alt={b.name} className="size-9 object-contain bg-background rounded-lg p-1 mix-blend-multiply dark:mix-blend-normal" />
                     ) : (
                       <div className="grid size-9 place-items-center rounded-lg bg-muted text-muted-foreground">
                         <FaMagnifyingGlass size={14} />
@@ -254,13 +287,15 @@ export function SearchOverlay({ open, onClose }: SearchOverlayProps) {
                     <Link
                       key={product.id}
                       href={`/product/${product.id}`}
-                      onClick={() => { onClose(); setQuery('') }}
+                      onClick={() => onClose()}
                       className="flex items-center gap-3 p-2.5 rounded-xl hover:bg-muted transition-colors active:scale-[.98]"
                     >
                       <img
-                        src={product.primaryImageUrl || '/placeholder.png'}
+                        src={optimizeCloudinaryUrl(product.primaryImageUrl || '/placeholder.png', { width: 120 })}
                         alt={product.name}
                         className="size-12 object-contain bg-background rounded-lg p-1 border border-border shrink-0"
+                        loading="lazy"
+                        decoding="async"
                       />
                       <div className="flex-1 overflow-hidden min-w-0">
                         <p className="text-sm font-bold truncate">{product.name}</p>
