@@ -128,16 +128,16 @@ export function BrandsClient({ brands }: BrandsClientProps) {
                 >
                   <div>
                     {/* Brand Logo Box */}
-                    <div className="flex aspect-[16/10] w-full items-center justify-center overflow-hidden rounded-xl border border-border/60 bg-muted/20 p-4 transition-colors group-hover:bg-muted/40 group-hover:border-primary/40">
+                    <div className="flex aspect-[16/10] w-full items-center justify-center overflow-hidden rounded-xl border border-border/60 bg-white p-4 transition-colors group-hover:border-primary/40">
                       {brand.logoUrl ? (
                         <img
                           src={brand.logoUrl}
                           alt={`${brand.name} logo`}
-                          className="h-full w-full object-contain transition-transform duration-300 group-hover:scale-105 dark:invert dark:hue-rotate-180"
+                          className="h-full w-full object-contain transition-transform duration-300 group-hover:scale-105 mix-blend-multiply"
                           loading="lazy"
                         />
                       ) : (
-                        <span className="text-lg sm:text-xl font-black tracking-wider text-foreground group-hover:text-primary">
+                        <span className="text-lg sm:text-xl font-black tracking-wider text-slate-900 group-hover:text-blue-600">
                           {brand.name}
                         </span>
                       )}

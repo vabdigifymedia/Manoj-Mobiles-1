@@ -54,18 +54,18 @@ export function BrandShowcase({ brands }: BrandShowcaseProps) {
             title={brand.name}
             className="group flex flex-col items-center gap-2 shrink-0 md:shrink snap-start transition-transform duration-300 hover:-translate-y-1"
           >
-            <div className="flex aspect-square md:aspect-[3/2] w-[100px] sm:w-[130px] md:w-full items-center justify-center overflow-hidden rounded-2xl border border-border bg-card group-hover:border-primary">
+            <div className="flex aspect-square md:aspect-[3/2] w-[100px] sm:w-[130px] md:w-full items-center justify-center overflow-hidden rounded-2xl border border-border bg-white group-hover:border-primary shadow-xs">
               {brand.logoUrl ? (
                 <img
                   src={optimizeCloudinaryUrl(brand.logoUrl, { width: 280 })}
                   alt={brand.name}
-                  className="h-full w-full object-contain p-4 sm:p-6 transition-transform duration-300 group-hover:scale-110 dark:invert dark:hue-rotate-180"
+                  className="h-full w-full object-contain p-4 sm:p-6 transition-transform duration-300 group-hover:scale-110 mix-blend-multiply"
                   loading="lazy"
                   decoding="async"
                 />
               ) : (
                 <div className="flex h-full w-full items-center justify-center p-4">
-                  <span className="text-xs sm:text-sm font-black tracking-wider text-foreground group-hover:text-primary">
+                  <span className="text-xs sm:text-sm font-black tracking-wider text-slate-900 group-hover:text-blue-600">
                     {brand.name}
                   </span>
                 </div>

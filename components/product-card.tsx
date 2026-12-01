@@ -147,7 +147,7 @@ export function ProductCard({ product, hideHeart }: { product: ProductListRespon
           </span>
         )}
         {showEMI && (
-          <span className="rounded-full bg-slate-900 px-2.5 py-0.5 text-[10px] font-extrabold text-white dark:bg-white dark:text-slate-900 shadow-xs w-fit">
+          <span className="rounded-full bg-slate-900 px-2.5 py-0.5 text-[10px] font-extrabold text-white shadow-xs w-fit">
             No Cost EMI
           </span>
         )}
@@ -165,7 +165,7 @@ export function ProductCard({ product, hideHeart }: { product: ProductListRespon
           className={`absolute right-3 top-3 z-10 grid size-8.5 place-items-center rounded-full border shadow-xs transition-all cursor-pointer ${
             isWishlisted 
               ? 'border-rose-200 bg-rose-50 text-rose-500 dark:border-rose-900 dark:bg-rose-950 dark:text-rose-400' 
-              : 'border-slate-200 bg-white/90 backdrop-blur-xs text-slate-500 hover:border-rose-300 hover:bg-rose-50 hover:text-rose-500 dark:border-zinc-700 dark:bg-zinc-900/90 dark:text-zinc-400'
+              : 'border-slate-200 bg-white/95 backdrop-blur-xs text-slate-600 hover:border-rose-300 hover:bg-rose-50 hover:text-rose-500'
           }`}
           aria-label={isWishlisted ? "Remove from wishlist" : "Add to wishlist"}
         >
@@ -173,17 +173,19 @@ export function ProductCard({ product, hideHeart }: { product: ProductListRespon
         </button>
       )}
 
-      {/* Product Image — Clickable with Smooth Zoom Hover */}
-      <div className="relative w-full h-[240px] sm:h-[280px] shrink-0 bg-white dark:bg-zinc-950 p-4 sm:p-5 flex items-center justify-center overflow-hidden">
-        <img 
-          src={cardImageUrl} 
-          alt={product.name}
-          width={320}
-          height={320}
-          loading="lazy"
-          decoding="async"
-          className="w-full h-full object-contain object-center transition-transform duration-300 ease-out group-hover:scale-105" 
-        />
+      {/* Product Image — Clean studio stage so white-bg JPEGs & transparent PNGs blend seamlessly in light & dark mode */}
+      <div className="p-2 pb-0">
+        <div className="relative w-full h-[228px] sm:h-[264px] shrink-0 rounded-xl bg-[#F4F4F5] dark:bg-white p-3 sm:p-4 flex items-center justify-center overflow-hidden">
+          <img 
+            src={cardImageUrl} 
+            alt={product.name}
+            width={320}
+            height={320}
+            loading="lazy"
+            decoding="async"
+            className="w-full h-full object-contain object-center mix-blend-multiply transition-transform duration-300 ease-out group-hover:scale-105" 
+          />
+        </div>
       </div>
 
       {/* Content Body */}

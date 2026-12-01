@@ -265,7 +265,9 @@ export function SearchOverlay({ open, onClose }: SearchOverlayProps) {
                     className="w-full flex items-center gap-3 p-2.5 rounded-xl hover:bg-muted transition-colors active:scale-[.98]"
                   >
                     {b.logoUrl ? (
-                      <img src={optimizeCloudinaryUrl(b.logoUrl, { width: 120 })} alt={b.name} className="size-9 object-contain bg-background rounded-lg p-1 mix-blend-multiply dark:mix-blend-normal" />
+                      <div className="size-9 rounded-lg border border-border bg-white p-1 flex items-center justify-center shrink-0 overflow-hidden">
+                        <img src={optimizeCloudinaryUrl(b.logoUrl, { width: 120 })} alt={b.name} className="w-full h-full object-contain mix-blend-multiply" />
+                      </div>
                     ) : (
                       <div className="grid size-9 place-items-center rounded-lg bg-muted text-muted-foreground">
                         <FaMagnifyingGlass size={14} />

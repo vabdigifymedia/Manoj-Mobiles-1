@@ -497,11 +497,11 @@ export default async function ShopPage({ searchParams }: { searchParams: Promise
         <div className="mb-8 rounded-3xl border border-border bg-card p-6 sm:p-8 shadow-sm">
           <div className="flex flex-col sm:flex-row items-center sm:items-start gap-6">
             {activeBrandObj.logoUrl ? (
-              <div className="flex h-20 w-32 shrink-0 items-center justify-center rounded-2xl bg-muted/50 p-3 border border-border">
+              <div className="flex h-20 w-32 shrink-0 items-center justify-center rounded-2xl bg-white p-3 border border-border">
                 <img
                   src={activeBrandObj.logoUrl}
                   alt={activeBrandObj.name}
-                  className="max-h-full max-w-full object-contain dark:invert dark:hue-rotate-180"
+                  className="max-h-full max-w-full object-contain mix-blend-multiply"
                 />
               </div>
             ) : (

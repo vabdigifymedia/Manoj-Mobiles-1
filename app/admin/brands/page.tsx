@@ -346,7 +346,9 @@ export default function AdminBrandsPage() {
                   <tr key={brand.id} className="hover:bg-muted/50 transition-colors">
                     <td className="px-6 py-4">
                       {brand.logoUrl ? (
-                        <img src={brand.logoUrl} alt={brand.name} className="h-8 w-auto object-contain dark:invert dark:hue-rotate-180" />
+                        <div className="h-10 w-20 rounded-lg border border-border bg-white p-1.5 flex items-center justify-center overflow-hidden">
+                          <img src={brand.logoUrl} alt={brand.name} className="max-h-full max-w-full object-contain mix-blend-multiply" />
+                        </div>
                       ) : (
                         <span className="text-muted-foreground italic text-xs">No logo</span>
                       )}

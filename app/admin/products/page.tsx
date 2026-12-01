@@ -660,15 +660,15 @@ function ProductsCatalogContent() {
                       className="group relative flex flex-col items-center justify-between rounded-2xl border border-border bg-card p-5 shadow-xs hover:shadow-xl hover:border-primary/50 hover:-translate-y-1 transition-all duration-200 cursor-pointer text-center"
                     >
                       {/* Brand Logo Container */}
-                      <div className="h-20 w-full flex items-center justify-center rounded-xl bg-muted/30 group-hover:bg-primary/5 transition-colors p-2">
+                      <div className="h-20 w-full flex items-center justify-center rounded-xl bg-white border border-border/60 transition-colors p-2">
                         {brand.logoUrl ? (
                           <img
                             src={brand.logoUrl}
                             alt={brand.name}
-                            className="max-h-14 max-w-full object-contain dark:invert transition-transform duration-300 group-hover:scale-110"
+                            className="max-h-14 max-w-full object-contain mix-blend-multiply transition-transform duration-300 group-hover:scale-110"
                           />
                         ) : (
-                          <span className="text-base font-black text-muted-foreground tracking-wider uppercase">
+                          <span className="text-base font-black text-slate-900 tracking-wider uppercase">
                             {brand.name}
                           </span>
                         )}
