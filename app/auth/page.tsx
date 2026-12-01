@@ -29,6 +29,14 @@ import Cookies from 'js-cookie'
 import { useStore } from '@/components/store-provider'
 import { emailAuthService, EmailAuthResult } from '@/lib/emailAuthService'
 import {
+  OAUTH_REDIRECT_STORAGE_KEY,
+  completeOAuthLogin,
+  formatOAuthErrorMessage,
+  parseOAuthCallbackParams,
+  resolveGoogleOAuthAuthorizeUrl,
+  sanitizeRedirectPath,
+} from '@/lib/googleOAuth'
+import {
   Mail,
   User,
   Phone,
@@ -64,8 +72,67 @@ export default function AuthPage() {
 
   // Feedback & Loading States
   const [loading, setLoading] = useState(false)
+  const [googleLoading, setGoogleLoading] = useState(false)
   const [error, setError] = useState('')
   const [userNameGreeting, setUserNameGreeting] = useState('')
+
+  // Handle direct OAuth2 redirect params returned on `/auth` (?token=... or ?error=...)
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const parsed = parseOAuthCallbackParams(window.location.search, window.location.hash)
+    if (!parsed.token && !parsed.error) return
+
+    const urlParams = new URLSearchParams(window.location.search)
+    const explicitRedirect = urlParams.get('redirect')
+    const cleanUrl = explicitRedirect
+      ? `${window.location.pathname}?redirect=${encodeURIComponent(explicitRedirect)}`
+      : window.location.pathname
+    try {
+      window.history.replaceState({}, document.title, cleanUrl)
+    } catch {}
+
+    if (parsed.error) {
+      setError(formatOAuthErrorMessage(parsed.error))
+      return
+    }
+
+    if (parsed.token) {
+      setGoogleLoading(true)
+      completeOAuthLogin(parsed)
+        .then(async ({ name: displayName, redirectTarget }) => {
+          setUserNameGreeting(displayName)
+          setAuthMode('login')
+          setStep('success')
+          try {
+            await fetchCart()
+          } catch {}
+          setTimeout(() => {
+            window.location.href = explicitRedirect
+              ? sanitizeRedirectPath(explicitRedirect)
+              : redirectTarget
+          }, 800)
+        })
+        .catch((err: any) => {
+          setError(err?.message || 'Google sign-in failed. Please try again.')
+        })
+        .finally(() => {
+          setGoogleLoading(false)
+        })
+    }
+  }, [fetchCart])
+
+  const handleGoogleSignIn = () => {
+    if (loading || googleLoading || typeof window === 'undefined') return
+    setError('')
+    setGoogleLoading(true)
+    const redirectParam = new URLSearchParams(window.location.search).get('redirect')
+    const safeTarget = sanitizeRedirectPath(redirectParam)
+    try {
+      sessionStorage.setItem(OAUTH_REDIRECT_STORAGE_KEY, safeTarget)
+    } catch {}
+    const callbackUrl = `${window.location.origin}/auth/google/callback`
+    window.location.href = resolveGoogleOAuthAuthorizeUrl(callbackUrl)
+  }
 
   // Resend OTP Countdown Timer
   useEffect(() => {
@@ -402,7 +469,7 @@ export default function AuthPage() {
                   <div className="pt-1">
                     <button
                       type="submit"
-                      disabled={loading}
+                      disabled={loading || googleLoading}
                       className="w-full h-10 inline-flex justify-center items-center gap-2 rounded-lg bg-blue-600 hover:bg-blue-700 px-4 text-xs font-semibold text-white transition-colors disabled:opacity-50 cursor-pointer shadow-xs"
                     >
                       <span>{loading ? 'Continuing...' : 'Continue'}</span>
@@ -410,8 +477,43 @@ export default function AuthPage() {
                     </button>
                   </div>
 
+                  <div className="relative flex items-center py-1">
+                    <div className="flex-grow border-t border-[var(--login-color-border)]" />
+                    <span className="mx-3 text-[11px] font-medium uppercase tracking-wider text-[var(--login-color-text-secondary)]">
+                      or
+                    </span>
+                    <div className="flex-grow border-t border-[var(--login-color-border)]" />
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleGoogleSignIn}
+                    disabled={loading || googleLoading}
+                    className="w-full h-10 inline-flex justify-center items-center gap-2.5 rounded-lg border border-[var(--login-color-border)] bg-[var(--login-color-bg)] hover:bg-slate-50 dark:hover:bg-zinc-800/80 px-4 text-xs font-semibold text-[var(--login-color-heading)] transition-colors disabled:opacity-50 cursor-pointer shadow-2xs"
+                  >
+                    <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" className="shrink-0">
+                      <path
+                        fill="#4285F4"
+                        d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
+                      />
+                      <path
+                        fill="#34A853"
+                        d="M12 24c3.3 0 6.08-1.09 8.105-2.96l-3.88-3.05c-1.09.73-2.48 1.16-4.225 1.16-3.25 0-6-2.19-6.985-5.14H1.01v3.14C3.05 21.2 7.21 24 12 24Z"
+                      />
+                      <path
+                        fill="#FBBC05"
+                        d="M5.015 14.01c-.25-.73-.39-1.51-.39-2.31s.14-1.58.39-2.31V6.25H1.01A11.98 11.98 0 0 0 0 11.7c0 1.93.46 3.76 1.01 5.45l4.005-3.14Z"
+                      />
+                      <path
+                        fill="#EA4335"
+                        d="M12 4.65c1.8 0 3.41.62 4.68 1.83l3.51-3.51C18.075 1.09 15.3 0 12 0 7.21 0 3.05 2.8 1.01 6.85l4.005 3.14C6 6.84 8.75 4.65 12 4.65Z"
+                      />
+                    </svg>
+                    <span>{googleLoading ? 'Connecting to Google...' : 'Continue with Google'}</span>
+                  </button>
+
                   <p className="text-[11px] text-center text-[var(--login-color-text-secondary)] pt-1">
-                    We will send a 6-digit verification code to your email.
+                    Sign in faster with Google or receive a 6-digit code via email.
                   </p>
                 </form>
               </div>
@@ -647,7 +749,7 @@ export default function AuthPage() {
               Fast and Secure Checkout
             </h2>
             <p className="text-xs text-blue-200/90 leading-relaxed mb-6">
-              Sign in with your email to track deliveries, view invoices, and manage your orders.
+              Sign in instantly with Google or your email to track deliveries, view invoices, and manage your orders.
             </p>
 
             <div className="space-y-2.5 text-xs text-blue-100/90 font-medium">
@@ -657,7 +759,7 @@ export default function AuthPage() {
               </div>
               <div className="flex items-center gap-2">
                 <Check size={14} className="text-blue-400 shrink-0" />
-                <span>Instant Email Verification</span>
+                <span>Instant Google &amp; Email Sign-In</span>
               </div>
               <div className="flex items-center gap-2">
                 <Check size={14} className="text-blue-400 shrink-0" />
