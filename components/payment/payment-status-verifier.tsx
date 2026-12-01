@@ -77,6 +77,19 @@ function clearPendingSessionOrderId() {
   sessionStorage.removeItem(LEGACY_ORDER_KEY)
 }
 
+function formatSafeVerificationError(rawMessage: unknown, fallback: string): string {
+  const msg = typeof rawMessage === 'string' ? rawMessage.trim() : ''
+  if (!msg) return fallback
+  if (
+    /(constraint|violates|sql\s*\[|insert\s+into|hibernate|jdbc|database|exception|relation\s+"|duplicate\s+entry|pluralpay|svc\.cluster\.local|DUPLICATE_REQUEST|422\s+Unprocessable)/i.test(
+      msg
+    )
+  ) {
+    return fallback
+  }
+  return msg
+}
+
 interface PaymentStatusVerifierProps {
   orderIdFromRoute?: string
 }
@@ -277,9 +290,15 @@ export function PaymentStatusVerifier({ orderIdFromRoute }: PaymentStatusVerifie
               return
             }
             setAutoPolling(false)
+            const rawPollErr = pollErr?.response?.data?.message
+            if (rawPollErr) console.error('Payment verification polling error:', rawPollErr)
             setErrorMessage(
-              pollErr?.response?.data?.message || 'Unable to reach payment gateway right now.'
+              formatSafeVerificationError(
+                rawPollErr,
+                'Unable to confirm payment status right now. Please try verifying again or check My Orders.'
+              )
             )
+            setPhase('error')
             return
           }
         }
@@ -294,9 +313,13 @@ export function PaymentStatusVerifier({ orderIdFromRoute }: PaymentStatusVerifie
           setPhase('auth_required')
           return
         }
+        const rawErr = err?.response?.data?.message
+        if (rawErr) console.error('Payment verification error:', rawErr)
         setErrorMessage(
-          err?.response?.data?.message ||
-            'Could not verify your payment status with Pine Labs. Please check again or view your orders.'
+          formatSafeVerificationError(
+            rawErr,
+            'We could not finalize payment verification right now. If payment was cancelled, you can retry below or check My Orders.'
+          )
         )
         setPhase('error')
       }
@@ -348,8 +371,12 @@ export function PaymentStatusVerifier({ orderIdFromRoute }: PaymentStatusVerifie
       })
       setRetryingPayment(false)
     } catch (err: any) {
-      const msg =
-        err?.response?.data?.message || 'Failed to initiate payment retry. Please try again.'
+      const rawMsg = err?.response?.data?.message
+      if (rawMsg) console.error('Retry payment error:', rawMsg)
+      const msg = formatSafeVerificationError(
+        rawMsg,
+        'Failed to initiate payment retry. Please check My Orders or place a fresh order.'
+      )
       setErrorMessage(msg)
       showToastRef.current({ message: msg, type: 'error' })
       setRetryingPayment(false)
