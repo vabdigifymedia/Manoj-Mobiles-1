@@ -3,6 +3,7 @@ import { redirect } from 'next/navigation'
 import { ProductCard as ListProductCard } from '@/components/ui/product-card-1'
 import { GlobalBuySearch } from '@/components/shop/global-buy-search'
 import { serverFetch } from '@/lib/apiClient'
+import { formatCardOfferBadge } from '@/lib/cardDiscounts'
 import {
   fetchCatalogServer,
   fetchProductDetailsServer,
@@ -260,7 +261,11 @@ export default async function GlobalBuyPage({ searchParams }: { searchParams: Pr
                 originalPrice={variant.mrp || Math.round(variant.sellingPrice * 1.2)}
                 isAssured={true}
                 exchangeOffer="5,000"
-                bankOffer="10% off on Credit Cards"
+                bankOffer={formatCardOfferBadge(
+                  variant.sellingPrice,
+                  parent.cardDiscounts,
+                  parentListInfo?.bestCardOffer
+                )}
                 href={`/product/${parent.id}?variant=${variant.id}`}
                 variantsCount={variant.totalVariantsInProduct}
               />

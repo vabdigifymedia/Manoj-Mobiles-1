@@ -5,6 +5,7 @@ import { FilterSidebar } from '@/components/shop/filter-sidebar'
 import { FilterSheet } from '@/components/shop/filter-sheet'
 import { serverFetch } from '@/lib/apiClient'
 import { optimizeCloudinaryUrl } from '@/lib/imageUtils'
+import { formatCardOfferBadge } from '@/lib/cardDiscounts'
 import {
   CATALOG_CACHE_TAG,
   fetchCatalogServer,
@@ -368,7 +369,7 @@ export default async function ShopPage({ searchParams }: { searchParams: Promise
           originalPrice: v.mrp || Math.round(v.sellingPrice * 1.2),
           isAssured: true,
           exchangeOffer: '5,000',
-          bankOffer: '10% off on Credit Cards',
+          bankOffer: formatCardOfferBadge(v.sellingPrice, p.cardDiscounts, parentListInfo?.bestCardOffer),
           href: `/product/${p.id}?variant=${v.id}`,
           variantsCount: variantNames.size,
           colorsCount: variantsByColor.size,
@@ -434,7 +435,7 @@ export default async function ShopPage({ searchParams }: { searchParams: Promise
         originalPrice,
         isAssured: true,
         exchangeOffer: '5,000',
-        bankOffer: '10% off on Credit Cards',
+        bankOffer: formatCardOfferBadge(price, full?.cardDiscounts, p.bestCardOffer),
         href: activeVariant ? `/product/${p.id}?variant=${activeVariant.id}` : `/product/${p.id}`,
         variantsCount: variantNames.size || undefined,
         colorsCount: colorNames.size || undefined,

@@ -2,13 +2,13 @@
 
 import { useState, useEffect, useRef } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
-import { FaCircleInfo, FaHardDrive, FaImage, FaShieldHalved, FaMobileScreen, FaStar, FaBatteryFull, FaBolt, FaCamera, FaBox, FaCheck, FaWifi, FaCircleQuestion, FaGear, FaChevronLeft, FaMemory, FaMicrochip, FaBluetooth, FaTrashCan, FaChevronRight, FaTruckFast, FaPlus, FaPen, FaCircleCheck, FaListCheck, FaGlobe, FaDownload, FaSpinner, FaPaste, FaCloud, FaFileLines, FaTriangleExclamation } from 'react-icons/fa6'
+import { FaCircleInfo, FaHardDrive, FaImage, FaShieldHalved, FaMobileScreen, FaStar, FaBatteryFull, FaBolt, FaCamera, FaBox, FaCheck, FaWifi, FaCircleQuestion, FaGear, FaChevronLeft, FaMemory, FaMicrochip, FaBluetooth, FaTrashCan, FaChevronRight, FaTruckFast, FaPlus, FaPen, FaCircleCheck, FaListCheck, FaGlobe, FaDownload, FaSpinner, FaPaste, FaCloud, FaFileLines, FaTriangleExclamation, FaCreditCard } from 'react-icons/fa6'
 import { apiClient } from '@/lib/apiClient'
 import { fetchCatalogClient, type CatalogProduct } from '@/lib/productCatalog'
 import { parsePastedSpecsText, ALLOWED_GROUPS, ExtractedSpecItem } from '@/lib/specParser'
 import { saveProductDraft, getProductDraft, clearDraftForProduct, deleteProductDraft, getAllProductDrafts, ProductDraft, formatRelativeTime } from '@/lib/draftService'
 
-import { CategoryResponseDTO, BrandResponseDTO, IconName, ProductFeatureImage, ProductRequestDTO } from '@/lib/types'
+import { BankCardResponseDTO, CardDiscountType, CategoryResponseDTO, BrandResponseDTO, IconName, ProductCardDiscountInputDTO, ProductFeatureImage, ProductRequestDTO } from '@/lib/types'
 import { VariantTemplate, VariantTemplateField, getDefaultTemplateForCategory, generateVariantNameFromAttributes, CategoryProductConfig, PREDEFINED_VARIANT_TEMPLATES } from '@/lib/variantTemplates'
 import { FaBoxesStacked, FaTag as FaTagIcon } from 'react-icons/fa6'
 
@@ -356,6 +356,8 @@ export function ProductWizard({ productId }: { productId?: string }) {
   // Dropdown data
   const [categories, setCategories] = useState<CategoryResponseDTO[]>([])
   const [brands, setBrands] = useState<BrandResponseDTO[]>([])
+  const [bankCards, setBankCards] = useState<BankCardResponseDTO[]>([])
+  const [cardDiscounts, setCardDiscounts] = useState<ProductCardDiscountInputDTO[]>([])
 
   // Determine if the current product brand is Apple
   const selectedBrand = brands.find(b => b.id === baseInfo.brandId)
@@ -444,17 +446,19 @@ export function ProductWizard({ productId }: { productId?: string }) {
   useEffect(() => {
     const fetchData = async () => {
       try {
-        const [catsRes, brandsRes, catalogProducts, vtRes, ccRes] = await Promise.all([
+        const [catsRes, brandsRes, catalogProducts, vtRes, ccRes, cardsRes] = await Promise.all([
           apiClient.getCategories(),
           apiClient.getBrands(0, 100),
           fetchCatalogClient().catch(() => [] as CatalogProduct[]),
           apiClient.getVariantTemplates().catch(() => ({ data: [] })),
-          apiClient.getCategoryConfigs().catch(() => ({ data: {} }))
+          apiClient.getCategoryConfigs().catch(() => ({ data: {} })),
+          apiClient.getAdminBankCards().catch(() => ({ data: { data: [] as BankCardResponseDTO[] } }))
         ])
         setCategories(catsRes.data.data)
         setBrands(brandsRes.data.data.content)
         if (vtRes.data?.length) setVariantTemplates(vtRes.data)
         setCategoryConfigs(ccRes.data || {})
+        setBankCards(Array.isArray(cardsRes?.data?.data) ? cardsRes.data.data : [])
 
         // Build existing DB SKU map
         const skuMap = new Map<string, { productId: string; variantId: string }>()
@@ -610,6 +614,19 @@ export function ProductWizard({ productId }: { productId?: string }) {
           }
           if (loadedFeatureImages.length > 0) {
             setFeatureImages(loadedFeatureImages)
+          }
+
+          if (Array.isArray(p.cardDiscounts) && p.cardDiscounts.length > 0) {
+            setCardDiscounts(
+              p.cardDiscounts.map((cd) => ({
+                bankCardId: cd.bankCardId,
+                discountType: cd.discountType || 'FLAT',
+                discountValue: Number(cd.discountValue) || 0,
+                maxDiscountAmount: cd.maxDiscountAmount != null ? Number(cd.maxDiscountAmount) : null,
+                minOrderAmount: cd.minOrderAmount != null ? Number(cd.minOrderAmount) : null,
+                isActive: cd.isActive !== false,
+              }))
+            )
           }
         } catch (err: any) {
           console.error('Failed to load product details', err)
@@ -1612,11 +1629,27 @@ const uploadFilesParallel = async (
       const featureUrls = featureImages.map(f => f.url).filter(Boolean)
       const primaryFeatureUrl = featureUrls[0] || ''
 
+      const sanitizedCardDiscounts: ProductCardDiscountInputDTO[] = cardDiscounts
+        .filter((cd) => cd.bankCardId && Number(cd.discountValue) > 0)
+        .map((cd) => ({
+          bankCardId: cd.bankCardId,
+          discountType: cd.discountType,
+          discountValue: Number(cd.discountValue),
+          maxDiscountAmount:
+            cd.discountType === 'PERCENT' && cd.maxDiscountAmount && Number(cd.maxDiscountAmount) > 0
+              ? Number(cd.maxDiscountAmount)
+              : null,
+          minOrderAmount:
+            cd.minOrderAmount && Number(cd.minOrderAmount) > 0 ? Number(cd.minOrderAmount) : null,
+          isActive: cd.isActive !== false,
+        }))
+
       const productPayload: ProductRequestDTO = {
         ...baseInfo,
         featureImageUrl: primaryFeatureUrl,
         featureImageUrls: featureUrls,
-        featureImages: featureImages && featureImages.length > 0 ? featureImages : []
+        featureImages: featureImages && featureImages.length > 0 ? featureImages : [],
+        cardDiscounts: sanitizedCardDiscounts,
       }
 
       console.log('[Product Save] featureImages:', productPayload.featureImages)
@@ -1710,11 +1743,15 @@ const uploadFilesParallel = async (
         }
       }
 
-      // 6. Feature Images & Variant Attributes Persistence (Saved specifically for this product)
+      // 6. Feature Images, Variant Attributes & Card Discounts Persistence
       if (finalProductId) {
         await apiClient.saveProductFeatureImages(finalProductId, featureImages).catch((err) => {
           console.error('Failed to save feature images', err)
         })
+
+        if (sanitizedCardDiscounts.length > 0 || Boolean(productId)) {
+          await apiClient.saveProductCardDiscounts(finalProductId, sanitizedCardDiscounts).catch(() => {})
+        }
 
         const variantAttributesMap: Record<string, Record<string, any>> = {}
         variants.forEach(v => {
@@ -2483,6 +2520,291 @@ const uploadFilesParallel = async (
                 </div>
               )
             })()}
+
+            {/* Bank & Card Instant Discounts */}
+            <div className="rounded-2xl border border-border bg-muted/20 p-5 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <h4 className="text-sm font-black text-foreground flex items-center gap-2">
+                    <FaCreditCard size={14} className="text-blue-600 dark:text-white" />
+                    <span>Bank &amp; Card Instant Discounts</span>
+                    {cardDiscounts.length > 0 && (
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-blue-700 dark:bg-zinc-800 dark:text-zinc-200">
+                        {cardDiscounts.length} configured
+                      </span>
+                    )}
+                  </h4>
+                  <p className="text-xs text-muted-foreground mt-0.5">
+                    Choose which Bank Cards offer an instant discount on this product (Flat ₹ or Percent %). Applying a card discount locks Pine Labs checkout to Cards only.
+                  </p>
+                </div>
+
+                {bankCards.length > 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const usedIds = new Set(cardDiscounts.map((c) => c.bankCardId))
+                      const nextCard = bankCards.find((c) => c.isActive && !usedIds.has(c.id)) || bankCards.find((c) => !usedIds.has(c.id))
+                      if (!nextCard) {
+                        toast.error('All available bank cards are already added to this product.')
+                        return
+                      }
+                      setCardDiscounts((prev) => [
+                        ...prev,
+                        {
+                          bankCardId: nextCard.id,
+                          discountType: 'FLAT',
+                          discountValue: 1000,
+                          maxDiscountAmount: null,
+                          minOrderAmount: null,
+                          isActive: true,
+                        },
+                      ])
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white dark:bg-white dark:hover:bg-zinc-200 dark:text-zinc-950 text-xs font-bold shrink-0"
+                  >
+                    <FaPlus size={11} /> Add Card Discount
+                  </button>
+                ) : (
+                  <Link
+                    href="/admin/cards"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-border bg-background hover:bg-muted text-xs font-bold shrink-0"
+                  >
+                    <FaPlus size={11} /> Create Bank Cards First
+                  </Link>
+                )}
+              </div>
+
+              {cardDiscounts.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-border bg-background/60 px-4 py-4 text-xs text-muted-foreground text-center">
+                  No card-specific discount rules attached to this product yet.
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {cardDiscounts.map((rule, idx) => {
+                    const matchedCard = bankCards.find((c) => c.id === rule.bankCardId)
+                    const otherUsedIds = new Set(
+                      cardDiscounts.filter((_, i) => i !== idx).map((c) => c.bankCardId)
+                    )
+                    const minVariantPrice =
+                      variants.length > 0
+                        ? Math.min(...variants.map((v) => Number(v.sellingPrice) || 0).filter((p) => p > 0))
+                        : 0
+                    let sampleSavings = 0
+                    if (minVariantPrice > 0 && Number(rule.discountValue) > 0) {
+                      const meetsMin = !rule.minOrderAmount || minVariantPrice >= Number(rule.minOrderAmount)
+                      if (meetsMin) {
+                        if (rule.discountType === 'FLAT') {
+                          sampleSavings = Math.min(minVariantPrice, Number(rule.discountValue))
+                        } else {
+                          const rawPct = Math.round((minVariantPrice * Number(rule.discountValue)) / 100)
+                          sampleSavings =
+                            rule.maxDiscountAmount && Number(rule.maxDiscountAmount) > 0
+                              ? Math.min(rawPct, Number(rule.maxDiscountAmount))
+                              : rawPct
+                          sampleSavings = Math.min(minVariantPrice, sampleSavings)
+                        }
+                      }
+                    }
+
+                    return (
+                      <div
+                        key={`${rule.bankCardId}-${idx}`}
+                        className="rounded-xl border border-border bg-background p-3.5 space-y-3"
+                      >
+                        <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+                          <div className="md:col-span-4">
+                            <label className="block text-[11px] font-bold text-muted-foreground mb-1">
+                              Bank Card
+                            </label>
+                            <div className="flex items-center gap-2">
+                              {matchedCard?.imageUrl && (
+                                <img
+                                  src={matchedCard.imageUrl}
+                                  alt={matchedCard.name}
+                                  className="w-10 h-7 object-contain rounded-md border border-border bg-white p-0.5 shrink-0"
+                                />
+                              )}
+                              <select
+                                value={rule.bankCardId}
+                                onChange={(e) => {
+                                  const nextId = e.target.value
+                                  setCardDiscounts((prev) =>
+                                    prev.map((item, i) => (i === idx ? { ...item, bankCardId: nextId } : item))
+                                  )
+                                }}
+                                className="w-full px-3 py-2 rounded-lg border border-border bg-background text-xs font-semibold"
+                              >
+                                {bankCards
+                                  .filter((c) => !otherUsedIds.has(c.id))
+                                  .map((c) => (
+                                    <option key={c.id} value={c.id}>
+                                      {c.name} ({c.cardType})
+                                    </option>
+                                  ))}
+                              </select>
+                            </div>
+                          </div>
+
+                          <div className="md:col-span-2">
+                            <label className="block text-[11px] font-bold text-muted-foreground mb-1">
+                              Type
+                            </label>
+                            <select
+                              value={rule.discountType}
+                              onChange={(e) => {
+                                const dtype = e.target.value as CardDiscountType
+                                setCardDiscounts((prev) =>
+                                  prev.map((item, i) =>
+                                    i === idx
+                                      ? {
+                                          ...item,
+                                          discountType: dtype,
+                                          maxDiscountAmount: dtype === 'FLAT' ? null : item.maxDiscountAmount,
+                                        }
+                                      : item
+                                  )
+                                )
+                              }}
+                              className="w-full px-2.5 py-2 rounded-lg border border-border bg-background text-xs font-semibold"
+                            >
+                              <option value="FLAT">Flat ₹</option>
+                              <option value="PERCENT">Percent %</option>
+                            </select>
+                          </div>
+
+                          <div className="md:col-span-2">
+                            <label className="block text-[11px] font-bold text-muted-foreground mb-1">
+                              {rule.discountType === 'FLAT' ? 'Discount (₹)' : 'Discount (%)'}
+                            </label>
+                            <input
+                              type="number"
+                              min={0}
+                              max={rule.discountType === 'PERCENT' ? 100 : undefined}
+                              value={rule.discountValue}
+                              onChange={(e) => {
+                                const val = Number(e.target.value)
+                                setCardDiscounts((prev) =>
+                                  prev.map((item, i) => (i === idx ? { ...item, discountValue: val } : item))
+                                )
+                              }}
+                              className="w-full px-2.5 py-2 rounded-lg border border-border bg-background text-xs font-semibold"
+                            />
+                          </div>
+
+                          <div className="md:col-span-2">
+                            <label className="block text-[11px] font-bold text-muted-foreground mb-1">
+                              {rule.discountType === 'PERCENT' ? 'Max Cap (₹)' : 'Min Price (₹)'}
+                            </label>
+                            {rule.discountType === 'PERCENT' ? (
+                              <input
+                                type="number"
+                                min={0}
+                                placeholder="No cap"
+                                value={rule.maxDiscountAmount ?? ''}
+                                onChange={(e) => {
+                                  const val = e.target.value ? Number(e.target.value) : null
+                                  setCardDiscounts((prev) =>
+                                    prev.map((item, i) =>
+                                      i === idx ? { ...item, maxDiscountAmount: val } : item
+                                    )
+                                  )
+                                }}
+                                className="w-full px-2.5 py-2 rounded-lg border border-border bg-background text-xs"
+                              />
+                            ) : (
+                              <input
+                                type="number"
+                                min={0}
+                                placeholder="Any"
+                                value={rule.minOrderAmount ?? ''}
+                                onChange={(e) => {
+                                  const val = e.target.value ? Number(e.target.value) : null
+                                  setCardDiscounts((prev) =>
+                                    prev.map((item, i) =>
+                                      i === idx ? { ...item, minOrderAmount: val } : item
+                                    )
+                                  )
+                                }}
+                                className="w-full px-2.5 py-2 rounded-lg border border-border bg-background text-xs"
+                              />
+                            )}
+                          </div>
+
+                          <div className="md:col-span-2 flex items-center justify-between md:justify-end gap-2">
+                            <label className="inline-flex items-center gap-1.5 text-xs font-bold cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={rule.isActive !== false}
+                                onChange={(e) => {
+                                  const checked = e.target.checked
+                                  setCardDiscounts((prev) =>
+                                    prev.map((item, i) => (i === idx ? { ...item, isActive: checked } : item))
+                                  )
+                                }}
+                              />
+                              <span>Active</span>
+                            </label>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setCardDiscounts((prev) => prev.filter((_, i) => i !== idx))
+                              }
+                              className="p-2 rounded-lg text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40"
+                              title="Remove card discount"
+                            >
+                              <FaTrashCan size={13} />
+                            </button>
+                          </div>
+                        </div>
+
+                        {rule.discountType === 'PERCENT' && (
+                          <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
+                            <div className="md:col-span-3">
+                              <label className="block text-[10px] font-bold text-muted-foreground mb-1">
+                                Min Variant Price (₹, optional)
+                              </label>
+                              <input
+                                type="number"
+                                min={0}
+                                placeholder="Any"
+                                value={rule.minOrderAmount ?? ''}
+                                onChange={(e) => {
+                                  const val = e.target.value ? Number(e.target.value) : null
+                                  setCardDiscounts((prev) =>
+                                    prev.map((item, i) =>
+                                      i === idx ? { ...item, minOrderAmount: val } : item
+                                    )
+                                  )
+                                }}
+                                className="w-full px-2.5 py-1.5 rounded-lg border border-border bg-background text-xs"
+                              />
+                            </div>
+                          </div>
+                        )}
+
+                        {minVariantPrice > 0 && Number.isFinite(minVariantPrice) && (
+                          <div className="text-[11px] font-semibold flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-border/60 text-muted-foreground">
+                            <span>
+                              Lowest Variant Price: <strong className="text-foreground">₹{minVariantPrice.toLocaleString('en-IN')}</strong>
+                            </span>
+                            {sampleSavings > 0 ? (
+                              <span className="text-emerald-600 dark:text-emerald-400">
+                                Effective Price: <strong>₹{Math.max(0, minVariantPrice - sampleSavings).toLocaleString('en-IN')}</strong> (Save ₹{sampleSavings.toLocaleString('en-IN')})
+                              </span>
+                            ) : (
+                              <span className="text-amber-600 dark:text-amber-400">
+                                Does not qualify at current min price / value
+                              </span>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
 
             <div className="flex justify-between pt-4">
               <button onClick={() => setCurrentStep(2)} className="border border-border font-bold px-6 py-2 rounded-xl">Back</button>

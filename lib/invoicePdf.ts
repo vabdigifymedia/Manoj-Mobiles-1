@@ -320,10 +320,14 @@ export async function buildInvoicePdfDocument(invoice: ResolvedOrderInvoiceData)
     sumRows.push(['Product Discounts', `-${formatPdfMoney(invoice.summary.productDiscount)}`])
   }
   if (invoice.summary.couponDiscount > 0) {
-    sumRows.push([
-      `Coupon Discount${invoice.summary.couponCode ? ` (${invoice.summary.couponCode})` : ''}`,
-      `-${formatPdfMoney(invoice.summary.couponDiscount)}`,
-    ])
+    const label =
+      invoice.summary.discountLabel ||
+      (invoice.summary.appliedCardName
+        ? `Card Discount (${invoice.summary.appliedCardName})`
+        : invoice.summary.couponCode
+          ? `Coupon Discount (${invoice.summary.couponCode})`
+          : 'Instant Discount')
+    sumRows.push([label, `-${formatPdfMoney(invoice.summary.couponDiscount)}`])
   }
   sumRows.push([
     'Delivery Charges',

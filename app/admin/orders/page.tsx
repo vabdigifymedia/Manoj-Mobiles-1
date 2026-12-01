@@ -9,7 +9,12 @@ import { apiClient, formatINR } from '@/lib/apiClient'
 import { useAdminSettings } from '@/lib/admin-settings-context'
 import { OrderResponseDTO, DeliveryPartnerResponseDTO } from '@/lib/types'
 import { getAdminPaymentStatusBadge, getPgTransactionId } from '@/lib/orderStatusDisplay'
-import type { OrderMetadataRecord, ResolvedOrderInvoiceData, StoredAddressProfile } from '@/lib/invoiceCalculator'
+import {
+  mapBackendInvoiceToResolved,
+  type OrderMetadataRecord,
+  type ResolvedOrderInvoiceData,
+  type StoredAddressProfile,
+} from '@/lib/invoiceCalculator'
 import { downloadInvoicePdf } from '@/lib/invoicePdf'
 import { InvoicePreviewModal } from '@/components/orders/invoice-preview-modal'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -93,19 +98,48 @@ export default function AdminOrdersPage() {
     e.stopPropagation()
     setLoadingInvoiceId(order.id)
     try {
-      const token = Cookies.get('accessToken')
-      const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {}
-      let res = await fetch(`/api/admin/orders-meta/${encodeURIComponent(order.id)}`, { headers })
-      let json = res.ok ? await res.json() : null
-      let resolved: ResolvedOrderInvoiceData | null = json?.data || null
+      let resolved: ResolvedOrderInvoiceData | null = null
 
-      if (resolved && !resolved.invoiceNumber) {
-        res = await fetch(`/api/admin/orders-meta/${encodeURIComponent(order.id)}`, {
-          method: 'POST',
-          headers,
-        })
-        json = res.ok ? await res.json() : null
-        resolved = json?.data || resolved
+      try {
+        const getRes = await apiClient.getAdminOrderInvoice(order.id)
+        const dto = getRes.data?.data
+        if (dto) {
+          resolved = mapBackendInvoiceToResolved(dto, order)
+        }
+        if (resolved && !resolved.invoiceNumber) {
+          const genRes = await apiClient.generateAdminOrderInvoice(order.id)
+          if (genRes.data?.data) {
+            resolved = mapBackendInvoiceToResolved(genRes.data.data, order)
+          }
+        }
+        if (resolved?.invoiceNumber) {
+          setOrders((prev) =>
+            prev.map((row) =>
+              row.id === order.id ? { ...row, invoiceNumber: resolved!.invoiceNumber || undefined } : row
+            )
+          )
+        }
+      } catch (err: any) {
+        const status = err?.response?.status
+        if (status && status !== 404 && status !== 405) {
+          alert(err?.response?.data?.message || 'Unable to generate invoice for this order.')
+          return
+        }
+
+        const token = Cookies.get('accessToken')
+        const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {}
+        let res = await fetch(`/api/admin/orders-meta/${encodeURIComponent(order.id)}`, { headers })
+        let json = res.ok ? await res.json() : null
+        resolved = json?.data || null
+
+        if (resolved && !resolved.invoiceNumber) {
+          res = await fetch(`/api/admin/orders-meta/${encodeURIComponent(order.id)}`, {
+            method: 'POST',
+            headers,
+          })
+          json = res.ok ? await res.json() : null
+          resolved = json?.data || resolved
+        }
       }
 
       if (resolved) {
@@ -114,6 +148,8 @@ export default function AdminOrdersPage() {
         } else {
           setPreviewInvoice(resolved)
         }
+      } else {
+        alert('Unable to generate or fetch invoice for this order.')
       }
     } finally {
       setLoadingInvoiceId(null)

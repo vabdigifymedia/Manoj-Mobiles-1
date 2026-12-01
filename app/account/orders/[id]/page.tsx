@@ -25,6 +25,7 @@ import type {
   TrackingEventDTO,
 } from '@/lib/types'
 import { downloadInvoicePdf } from '@/lib/invoicePdf'
+import { mapBackendInvoiceToResolved } from '@/lib/invoiceCalculator'
 import { HyperlocalTracker } from '@/components/order/HyperlocalTracker'
 import { StandardTracker } from '@/components/order/StandardTracker'
 import TrackingTimeline from '@/components/ui/order-history'
@@ -105,6 +106,25 @@ export default function OrderDetailsPage() {
     if (!order) return
     setDownloadingInvoice(true)
     try {
+      try {
+        const res = await apiClient.getCustomerOrderInvoice(order.id)
+        const dto = res.data?.data
+        if (dto) {
+          const resolved = mapBackendInvoiceToResolved(dto, order)
+          await downloadInvoicePdf(resolved)
+          return
+        }
+      } catch (err: any) {
+        const status = err?.response?.status
+        if (status && status !== 404 && status !== 405) {
+          showToast({
+            message: err?.response?.data?.message || 'Unable to download invoice right now.',
+            type: 'error',
+          })
+          return
+        }
+      }
+
       const token = Cookies.get('accessToken')
       const res = await fetch(`/api/orders/${encodeURIComponent(order.id)}/invoice`, {
         headers: token ? { Authorization: `Bearer ${token}` } : {},
@@ -113,8 +133,10 @@ export default function OrderDetailsPage() {
         const json = await res.json()
         if (json?.data) {
           await downloadInvoicePdf(json.data)
+          return
         }
       }
+      showToast({ message: 'Invoice is not available for this order yet.', type: 'error' })
     } finally {
       setDownloadingInvoice(false)
     }
@@ -627,7 +649,7 @@ export default function OrderDetailsPage() {
               </div>
               {(order.discountAmount || 0) > 0 && (
                 <div className="flex justify-between text-emerald-600">
-                  <span>Discount</span>
+                  <span>{order.appliedCardName ? `Card Discount (${order.appliedCardName})` : 'Discount'}</span>
                   <span className="font-semibold">-{formatINR(order.discountAmount!)}</span>
                 </div>
               )}

@@ -22,7 +22,7 @@ interface ProductCardProps extends React.HTMLAttributes<HTMLDivElement> {
   originalPrice: number;
   isAssured: boolean;
   exchangeOffer: string;
-  bankOffer: string;
+  bankOffer?: string;
   href?: string;
   variantsCount?: number;
   colorsCount?: number;
@@ -161,9 +161,11 @@ const ProductCard = React.forwardRef<HTMLDivElement, ProductCardProps>(
                   <h3 className="text-base md:text-3xl font-semibold">₹{formatNumber(price)}</h3>
                 </div>
                 <p className="text-[11px] md:text-sm text-slate-600 dark:text-slate-400 mt-0.5">Upto ₹{exchangeOffer} Off on Exchange</p>
-                <p className="text-[11px] md:text-sm font-medium text-green-600">
-                  {bankOffer}
-                </p>
+                {bankOffer && (
+                  <p className="text-[11px] md:text-sm font-medium text-green-600">
+                    {bankOffer}
+                  </p>
+                )}
                 <p className="text-[11px] md:text-sm text-slate-600 mt-0.5 flex items-center gap-1">
                   <Truck className="h-3 w-3 md:h-4 md:w-4" />
                   <span className="font-bold italic text-black dark:text-white">EXPRESS</span> Delivery tomorrow

@@ -23,7 +23,12 @@ import {
 import { useStore } from '@/components/store-provider'
 import { useAuth } from '@/lib/auth-context'
 import { apiClient, formatINR } from '@/lib/apiClient'
-import type { AddressResponseDTO, DeliveryOptionsResponseDTO, DeliveryType } from '@/lib/types'
+import type {
+  AddressResponseDTO,
+  CartBankOfferOptionDTO,
+  DeliveryOptionsResponseDTO,
+  DeliveryType,
+} from '@/lib/types'
 import { buildCombinedAddressLine, type StoredAddressProfile } from '@/lib/invoiceCalculator'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog'
 
@@ -76,6 +81,10 @@ export default function CheckoutPage() {
   const [deliveryOptions, setDeliveryOptions] = useState<DeliveryOptionsResponseDTO | null>(null)
   const [deliveryCharge, setDeliveryCharge] = useState<number>(0)
   const [deliveryDaysLabel, setDeliveryDaysLabel] = useState<string>('3–5 Business Days')
+  const [cardOffers, setCardOffers] = useState<CartBankOfferOptionDTO[]>([])
+  const [loadingCardOffers, setLoadingCardOffers] = useState(false)
+  const [selectedBankCardId, setSelectedBankCardId] = useState<string>('')
+  const [cardBin, setCardBin] = useState<string>('')
 
   useEffect(() => {
     if (!authLoading && !isAuthenticated) {
@@ -216,7 +225,60 @@ export default function CheckoutPage() {
     }
   }, [isAuthenticated, selectedAddressId, subtotal, storeSettings, hyperlocalEnabled])
 
-  const grandTotal = subtotal + deliveryCharge
+  const selectedCardOffer = cardOffers.find((o) => o.bankCard.id === selectedBankCardId) || null
+  const cardDiscountAmount =
+    selectedCardOffer && selectedCardOffer.discountAmount > 0
+      ? Number(selectedCardOffer.discountAmount)
+      : 0
+  const grandTotal = Math.max(0, subtotal + deliveryCharge - cardDiscountAmount)
+
+  useEffect(() => {
+    const cartItems = cart?.items || []
+    if (!cartItems.length) {
+      setCardOffers([])
+      setSelectedBankCardId('')
+      setCardBin('')
+      return
+    }
+
+    let cancelled = false
+    setLoadingCardOffers(true)
+    const offerInputs = cartItems.map((item) => {
+      const lineTotal = item.subtotal || item.currentPrice * item.qty
+      const maybeProductId = (item as { productId?: string }).productId
+      return {
+        variantId: item.variantId,
+        ...(maybeProductId ? { productId: maybeProductId } : {}),
+        qty: item.qty,
+        lineTotal,
+        subtotal: lineTotal,
+      }
+    })
+
+    apiClient
+      .getCartBankOffers(offerInputs)
+      .then((res) => {
+        if (cancelled) return
+        const raw = Array.isArray(res.data?.data) ? res.data.data : []
+        const sorted = [...raw]
+          .filter((o) => o && o.bankCard && Number(o.discountAmount) > 0)
+          .sort((a, b) => Number(b.discountAmount) - Number(a.discountAmount))
+        setCardOffers(sorted)
+        setSelectedBankCardId((prev) =>
+          prev && sorted.some((o) => o.bankCard.id === prev) ? prev : ''
+        )
+      })
+      .catch(() => {
+        if (!cancelled) setCardOffers([])
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingCardOffers(false)
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [cart?.items])
 
   const handleUseCurrentLocation = () => {
     if (typeof navigator === 'undefined' || !navigator.geolocation) {
@@ -442,6 +504,18 @@ export default function CheckoutPage() {
     if (placingOrder) return
     if (!validateCustomerAndAddressStep()) return
 
+    if (selectedCardOffer?.requiresBinCheck) {
+      const cleanBin = cardBin.replace(/\D/g, '')
+      if (cleanBin.length !== 6) {
+        showToast({
+          message: 'Please enter the first 6 digits of your eligible bank card.',
+          type: 'error',
+        })
+        setCurrentStep(2)
+        return
+      }
+    }
+
     const chosenAddress = addresses.find(a => a.id === selectedAddressId)
     const chosenProfile = chosenAddress ? addressProfiles[chosenAddress.id] : undefined
 
@@ -452,6 +526,10 @@ export default function CheckoutPage() {
         addressId: selectedAddressId,
         paymentMethod: 'ONLINE',
         ...(hyperlocalEnabled ? { deliveryType } : {}),
+        ...(selectedBankCardId ? { bankCardId: selectedBankCardId } : {}),
+        ...(selectedCardOffer?.requiresBinCheck && cardBin.replace(/\D/g, '').length === 6
+          ? { cardBin: cardBin.replace(/\D/g, '') }
+          : {}),
         returnUrl: `${window.location.origin}/payment/callback`,
       })
       const order = res.data.data
@@ -1036,6 +1114,143 @@ export default function CheckoutPage() {
                       })}
                     </div>
 
+                    {/* Bank & Card Instant Discounts */}
+                    {(loadingCardOffers || cardOffers.length > 0) && (
+                      <div className="mt-6 rounded-2xl border border-border bg-muted/20 p-4 sm:p-5 space-y-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <h3 className="text-sm font-extrabold text-foreground flex items-center gap-2">
+                            <FaCreditCard size={14} className="text-emerald-600" />
+                            <span>Bank &amp; Card Instant Discounts</span>
+                          </h3>
+                          {cardDiscountAmount > 0 && (
+                            <span className="text-xs font-extrabold text-emerald-600 dark:text-emerald-400">
+                              Saving {formatINR(cardDiscountAmount)}
+                            </span>
+                          )}
+                        </div>
+
+                        {loadingCardOffers ? (
+                          <div className="h-14 rounded-xl bg-muted animate-pulse" />
+                        ) : (
+                          <div className="space-y-2.5">
+                            <label
+                              className={`flex items-center justify-between gap-3 rounded-xl border p-3.5 cursor-pointer transition-all ${
+                                !selectedBankCardId
+                                  ? 'border-primary bg-primary/5'
+                                  : 'border-border bg-background hover:bg-muted/30'
+                              }`}
+                            >
+                              <div className="flex items-center gap-3 min-w-0">
+                                <input
+                                  type="radio"
+                                  name="bankCardOffer"
+                                  checked={!selectedBankCardId}
+                                  onChange={() => {
+                                    setSelectedBankCardId('')
+                                    setCardBin('')
+                                  }}
+                                  className="accent-primary"
+                                />
+                                <div>
+                                  <p className="text-xs sm:text-sm font-bold text-foreground">
+                                    No Card Offer — All Payment Methods Allowed
+                                  </p>
+                                  <p className="text-[11px] text-muted-foreground">
+                                    Pay via UPI, Credit/Debit Card, NetBanking, or Wallets
+                                  </p>
+                                </div>
+                              </div>
+                            </label>
+
+                            {cardOffers.map((offer) => {
+                              const checked = selectedBankCardId === offer.bankCard.id
+                              return (
+                                <label
+                                  key={offer.bankCard.id}
+                                  className={`flex flex-col gap-2.5 rounded-xl border p-3.5 cursor-pointer transition-all ${
+                                    checked
+                                      ? 'border-emerald-600 bg-emerald-50/60 dark:border-emerald-500 dark:bg-emerald-950/25'
+                                      : 'border-border bg-background hover:bg-muted/30'
+                                  }`}
+                                >
+                                  <div className="flex items-center justify-between gap-3">
+                                    <div className="flex items-center gap-3 min-w-0">
+                                      <input
+                                        type="radio"
+                                        name="bankCardOffer"
+                                        checked={checked}
+                                        onChange={() => {
+                                          setSelectedBankCardId(offer.bankCard.id)
+                                          setCardBin('')
+                                        }}
+                                        className="accent-emerald-600"
+                                      />
+                                      <div className="w-11 h-8 rounded-lg border border-border bg-white flex items-center justify-center p-1 shrink-0 overflow-hidden">
+                                        {offer.bankCard.imageUrl ? (
+                                          <img
+                                            src={offer.bankCard.imageUrl}
+                                            alt={offer.bankCard.name}
+                                            className="w-full h-full object-contain"
+                                          />
+                                        ) : (
+                                          <FaCreditCard size={13} className="text-muted-foreground" />
+                                        )}
+                                      </div>
+                                      <div className="min-w-0">
+                                        <div className="flex items-center gap-1.5">
+                                          <p className="text-xs sm:text-sm font-bold text-foreground truncate">
+                                            {offer.bankCard.name}
+                                          </p>
+                                          <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[9px] font-bold uppercase text-muted-foreground">
+                                            {offer.bankCard.cardType}
+                                          </span>
+                                        </div>
+                                        {offer.bankCard.tagline && (
+                                          <p className="text-[11px] text-muted-foreground truncate">
+                                            {offer.bankCard.tagline}
+                                          </p>
+                                        )}
+                                      </div>
+                                    </div>
+
+                                    <span className="shrink-0 text-xs sm:text-sm font-black text-emerald-600 dark:text-emerald-400">
+                                      -{formatINR(Number(offer.discountAmount))}
+                                    </span>
+                                  </div>
+
+                                  {checked && (
+                                    <div className="pl-7 space-y-2">
+                                      {offer.requiresBinCheck && (
+                                        <div>
+                                          <label className="block text-[11px] font-bold text-foreground mb-1">
+                                            Enter First 6 Digits of Card (BIN Check)
+                                          </label>
+                                          <input
+                                            type="text"
+                                            inputMode="numeric"
+                                            maxLength={6}
+                                            value={cardBin}
+                                            onChange={(e) =>
+                                              setCardBin(e.target.value.replace(/\D/g, '').slice(0, 6))
+                                            }
+                                            placeholder="e.g. 411111"
+                                            className="w-44 px-3 py-1.5 rounded-lg border border-border bg-background text-xs font-mono tracking-widest focus:outline-none focus:ring-2 focus:ring-emerald-500/30"
+                                          />
+                                        </div>
+                                      )}
+                                      <p className="text-[11px] font-semibold text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900/50 rounded-lg px-2.5 py-1.5">
+                                        Cards-Only Checkout: UPI and Wallets will be disabled on Pine Labs when this Card Discount is active.
+                                      </p>
+                                    </div>
+                                  )}
+                                </label>
+                              )
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
                     <div className="mt-6 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 p-4 flex items-center gap-3 text-emerald-700 dark:text-emerald-400">
                       <FaShieldHalved size={24} />
                       <div>
@@ -1104,6 +1319,12 @@ export default function CheckoutPage() {
                   <span className="font-bold text-foreground">{formatINR(deliveryCharge)}</span>
                 )}
               </div>
+              {cardDiscountAmount > 0 && selectedCardOffer && (
+                <div className="flex justify-between items-center text-emerald-600 dark:text-emerald-400 font-bold">
+                  <span className="truncate pr-2">Card Discount ({selectedCardOffer.bankCard.name})</span>
+                  <span className="shrink-0">-{formatINR(cardDiscountAmount)}</span>
+                </div>
+              )}
             </div>
 
             <div className="mt-6 flex items-center justify-between border-t border-border/50 pt-6 text-xl font-black">

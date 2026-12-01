@@ -173,6 +173,7 @@ function AdminShell({ children }: { children: React.ReactNode }) {
           { label: 'Products', icon: FaBox, href: '/admin/products' },
           { label: 'Categories', icon: FaTag, href: '/admin/categories' },
           { label: 'Brands', icon: FaAward, href: '/admin/brands' },
+          { label: 'Bank Cards', icon: FaCreditCard, href: '/admin/cards' },
           { label: 'Variant Templates', icon: FaTableColumns, href: '/admin/variant-templates' },
           { label: 'Spec Templates', icon: FaListCheck, href: '/admin/spec-templates' },
         ],

@@ -75,6 +75,7 @@ export interface ProductRequestDTO {
   featureImages?: ProductFeatureImage[]
   featureImageUrl?: string
   featureImageUrls?: string[]
+  cardDiscounts?: ProductCardDiscountInputDTO[]
 }
 
 export interface ProductResponseDTO {
@@ -100,6 +101,7 @@ export interface ProductResponseDTO {
   featureImages?: ProductFeatureImage[]
   featureImageUrl?: string
   featureImageUrls?: string[]
+  cardDiscounts?: ProductCardDiscountDTO[]
 }
 
 export interface ProductListResponseDTO {
@@ -118,6 +120,7 @@ export interface ProductListResponseDTO {
   avgRating?: number
   totalReviews?: number
   highlights?: string[]
+  bestCardOffer?: ProductCardDiscountDTO | null
 }
 
 export interface ProductFilterRequestDTO {
@@ -543,6 +546,10 @@ export interface OrderResponseDTO {
   deliveryCharge?: number
   gstAmount?: number
   invoiceNumber?: string
+  invoiceDate?: string | null
+  appliedBankCardId?: string | null
+  appliedCardName?: string | null
+  appliedCardImageUrl?: string | null
   paymentMethod: 'COD' | 'CARD' | 'UPI' | 'WALLET' | 'ONLINE'
   paymentMode?: string | null
   paymentStatus: OrderPaymentStatus
@@ -882,6 +889,8 @@ export interface PlaceOrderRequestDTO {
   paymentMethod: 'COD' | 'CARD' | 'UPI' | 'WALLET' | 'ONLINE'
   deliveryType?: DeliveryType | null
   couponCode?: string | null
+  bankCardId?: string | null
+  cardBin?: string | null
   returnUrl?: string
 }
 
@@ -1147,4 +1156,163 @@ export interface CourierTrackingResponseDTO {
   activities?: CourierScanActivityDTO[]
   etd?: string
 }
+
+// --- Bank Cards & Per-Product Card Discounts ---
+export type BankCardType = 'CREDIT' | 'DEBIT' | 'BOTH'
+export type CardDiscountType = 'FLAT' | 'PERCENT'
+
+export interface BankCardResponseDTO {
+  id: string
+  name: string
+  bankCode: string
+  cardType: BankCardType
+  imageUrl: string
+  tagline?: string | null
+  allowedBinPrefixes?: string | null
+  displayOrder: number
+  isActive: boolean
+  createdAt?: string
+  updatedAt?: string
+}
+
+export interface CreateBankCardRequestDTO {
+  name: string
+  bankCode: string
+  cardType: BankCardType
+  imageUrl: string
+  tagline?: string | null
+  allowedBinPrefixes?: string | null
+  displayOrder?: number
+  isActive?: boolean
+}
+
+export type UpdateBankCardRequestDTO = Partial<CreateBankCardRequestDTO>
+
+export interface ProductCardDiscountDTO {
+  id?: string
+  productId?: string
+  bankCardId: string
+  bankCardName?: string
+  cardName?: string
+  bankCode?: string
+  cardType?: BankCardType
+  imageUrl?: string | null
+  discountType: CardDiscountType
+  discountValue: number
+  maxDiscountAmount?: number | null
+  minOrderAmount?: number | null
+  isActive: boolean
+}
+
+export interface ProductCardDiscountInputDTO {
+  bankCardId: string
+  discountType: CardDiscountType
+  discountValue: number
+  maxDiscountAmount?: number | null
+  minOrderAmount?: number | null
+  isActive?: boolean
+}
+
+export interface CartBankOfferItemInput {
+  variantId: string
+  productId?: string
+  qty: number
+  lineTotal: number
+  subtotal?: number
+}
+
+export interface CartBankOfferOptionDTO {
+  bankCard: BankCardResponseDTO
+  discountAmount: number
+  finalAmount: number
+  eligibleItemsCount?: number
+  requiresBinCheck?: boolean
+  eligible?: boolean
+  ineligibleReason?: string | null
+}
+
+// --- Backend Sequential Invoices & Tax Settings ---
+export interface InvoiceSettingsDTO {
+  legalBusinessName: string
+  storeAddress: string
+  sellerState: string
+  supportPhone: string
+  supportEmail: string
+  gstin: string
+  invoicePrefix: string
+  pricesIncludeTax: boolean
+  termsAndConditions: string
+  updatedAt?: string
+}
+
+export interface BackendInvoiceLineItemDTO {
+  serialNo?: number
+  id?: string
+  variantId?: string
+  productName: string
+  variantName?: string
+  sku?: string
+  qty: number
+  mrp?: number
+  unitPrice: number
+  discountAmount?: number
+  taxRatePercent?: number | null
+  taxableValue?: number
+  taxAmount?: number
+  lineTotal: number
+  primaryImageUrl?: string
+}
+
+export interface BackendOrderInvoiceDTO {
+  orderId: string
+  orderNumber: string
+  invoiceNumber?: string | null
+  invoiceDate?: string | null
+  orderStatus?: string
+  paymentStatus?: string
+  paymentMethod?: string
+  paymentMode?: string | null
+  txnId?: string | null
+  paidAt?: string | null
+  placedAt?: string | null
+  appliedCardName?: string | null
+  discountAmount?: number | null
+  deliveryCharge?: number | null
+  gstAmount?: number | null
+  totalAmount?: number | null
+  seller?: Partial<InvoiceSettingsDTO> | null
+  customer?: {
+    fullName?: string
+    mobile?: string
+    email?: string
+  } | null
+  shippingAddress?: Record<string, any> | null
+  billingAddress?: Record<string, any> | null
+  items?: BackendInvoiceLineItemDTO[]
+  summary?: {
+    itemCount?: number
+    subtotalSelling?: number
+    mrpSavings?: number
+    discountAmount?: number
+    taxableValue?: number
+    cgstTotal?: number
+    sgstTotal?: number
+    igstTotal?: number
+    taxTotal?: number
+    deliveryCharge?: number
+    grandTotal?: number
+    amountPaid?: number
+    balanceDue?: number
+  } | null
+  taxBreakdown?: Array<{
+    taxRatePercent: number | null
+    taxableValue: number
+    cgstAmount: number
+    sgstAmount: number
+    igstAmount: number
+    totalTaxAmount: number
+  }> | null
+  isInterstate?: boolean
+}
+
 

@@ -15,7 +15,7 @@ export interface SerializedShopCardItem {
   originalPrice: number
   isAssured: boolean
   exchangeOffer: string
-  bankOffer: string
+  bankOffer?: string
   href: string
   variantsCount?: number
   colorsCount?: number

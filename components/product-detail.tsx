@@ -3,8 +3,10 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { FaMicrochip, FaCircleCheck, FaArrowLeft, FaBolt, FaHardDrive, FaBatteryFull, FaCamera, FaShieldHalved, FaWifi, FaMobileScreen, FaComment, FaLocationDot, FaGear, FaBluetooth, FaMemory, FaTruckFast, FaStar, FaCartShopping, FaBoxesPacking, FaChevronDown, FaChevronUp } from 'react-icons/fa6'
+import { FaMicrochip, FaCircleCheck, FaArrowLeft, FaBolt, FaHardDrive, FaBatteryFull, FaCamera, FaShieldHalved, FaWifi, FaMobileScreen, FaComment, FaLocationDot, FaGear, FaBluetooth, FaMemory, FaTruckFast, FaStar, FaCartShopping, FaBoxesPacking, FaChevronDown, FaChevronUp, FaCreditCard } from 'react-icons/fa6'
 import { formatINR } from '@/lib/apiClient'
+import { resolveProductCardOffers } from '@/lib/cardDiscounts'
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { useStore } from '@/components/store-provider'
 import { useBulkInquiry } from '@/components/bulk-inquiry-provider'
 import { useAuth } from '@/lib/auth-context'
@@ -95,6 +97,12 @@ export function ProductDetailClient({ product: initialProduct }: { product: Prod
 
   // Specifications collapsible state (See More / Show Less)
   const [specsExpanded, setSpecsExpanded] = useState(false)
+  const [showAllCardOffers, setShowAllCardOffers] = useState(false)
+
+  const cardOffers = useMemo(
+    () => resolveProductCardOffers(selectedVariant?.sellingPrice || 0, product.cardDiscounts),
+    [selectedVariant?.sellingPrice, product.cardDiscounts]
+  )
 
   const [selectedImage, setSelectedImage] = useState<string | null>(null)
   const [mobileImageIndex, setMobileImageIndex] = useState(0)
@@ -438,6 +446,95 @@ export function ProductDetailClient({ product: initialProduct }: { product: Prod
               <p className="mt-0.5 md:mt-1 text-[11px] md:text-sm text-muted-foreground">MRP <span className="line-through">{formatINR(selectedVariant.mrp)}</span></p>
             )}
           </div>
+
+          {cardOffers.length > 0 && (
+            <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/60 dark:border-zinc-800 dark:bg-zinc-900/70 p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-extrabold text-emerald-800 dark:text-emerald-400 flex items-center gap-1.5">
+                  <FaCreditCard size={13} />
+                  <span>Instant Bank &amp; Card Offers</span>
+                </p>
+                {cardOffers.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAllCardOffers(true)}
+                    className="text-[11px] font-bold text-blue-600 dark:text-zinc-200 hover:underline"
+                  >
+                    See all {cardOffers.length} offers
+                  </button>
+                )}
+              </div>
+
+              <div className="space-y-2">
+                {cardOffers.slice(0, 2).map((offer, idx) => {
+                  const cardName =
+                    offer.rule.bankCardName ||
+                    offer.rule.cardName ||
+                    offer.rule.bankCode ||
+                    'Bank Card'
+                  return (
+                    <div
+                      key={`${offer.rule.bankCardId}-${idx}`}
+                      className="flex items-center justify-between gap-3 rounded-lg border border-border/70 bg-background/90 px-3 py-2"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <div className="w-10 h-7 rounded border border-border bg-white flex items-center justify-center p-1 shrink-0 overflow-hidden">
+                          {offer.rule.imageUrl ? (
+                            <img
+                              src={offer.rule.imageUrl}
+                              alt={cardName}
+                              className="w-full h-full object-contain"
+                            />
+                          ) : (
+                            <FaCreditCard size={12} className="text-muted-foreground" />
+                          )}
+                        </div>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <p className="text-xs font-bold text-foreground truncate">{cardName}</p>
+                            {offer.rule.cardType && (
+                              <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[9px] font-bold uppercase text-muted-foreground">
+                                {offer.rule.cardType}
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-[11px] text-muted-foreground">
+                            {offer.rule.discountType === 'FLAT'
+                              ? `Flat ${formatINR(Number(offer.rule.discountValue))} instant discount`
+                              : `${Number(offer.rule.discountValue)}% instant discount${
+                                  offer.rule.maxDiscountAmount
+                                    ? ` up to ${formatINR(Number(offer.rule.maxDiscountAmount))}`
+                                    : ''
+                                }`}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="text-right shrink-0">
+                        {offer.savings > 0 ? (
+                          <>
+                            <p className="text-[11px] font-extrabold text-emerald-600 dark:text-emerald-400">
+                              Save {formatINR(offer.savings)}
+                            </p>
+                            <p className="text-xs font-black text-foreground">
+                              Effective {formatINR(offer.effectivePrice)}
+                            </p>
+                          </>
+                        ) : (
+                          <p className="text-[10px] font-semibold text-amber-600 dark:text-amber-400">
+                            Min {formatINR(Number(offer.rule.minOrderAmount || 0))}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+              <p className="text-[10px] text-muted-foreground">
+                Select eligible card at Checkout · Pine Labs checkout restricts card offers to Credit/Debit Cards only.
+              </p>
+            </div>
+          )}
 
           {/* CASE 2: Show Variant Selector ONLY if uniqueVariantNames.length > 1 */}
           {uniqueVariantNames.length > 1 && (
@@ -801,6 +898,75 @@ export function ProductDetailClient({ product: initialProduct }: { product: Prod
           <FaBolt size={16} /> Buy now
         </button>
       </div>
+
+      <Dialog open={showAllCardOffers} onOpenChange={setShowAllCardOffers}>
+        <DialogContent className="max-w-md max-h-[85vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-base">
+              <FaCreditCard size={15} className="text-emerald-600" />
+              <span>Eligible Bank &amp; Card Offers</span>
+            </DialogTitle>
+          </DialogHeader>
+          <div className="space-y-2.5 pt-1">
+            {cardOffers.map((offer, idx) => {
+              const cardName =
+                offer.rule.bankCardName ||
+                offer.rule.cardName ||
+                offer.rule.bankCode ||
+                'Bank Card'
+              return (
+                <div
+                  key={`${offer.rule.bankCardId}-modal-${idx}`}
+                  className="flex items-center justify-between gap-3 rounded-xl border border-border bg-card p-3"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-12 h-8 rounded-lg border border-border bg-white flex items-center justify-center p-1 shrink-0 overflow-hidden">
+                      {offer.rule.imageUrl ? (
+                        <img
+                          src={offer.rule.imageUrl}
+                          alt={cardName}
+                          className="w-full h-full object-contain"
+                        />
+                      ) : (
+                        <FaCreditCard size={14} className="text-muted-foreground" />
+                      )}
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-foreground truncate">{cardName}</p>
+                      <p className="text-[11px] text-muted-foreground">
+                        {offer.rule.discountType === 'FLAT'
+                          ? `Flat ${formatINR(Number(offer.rule.discountValue))} Off`
+                          : `${Number(offer.rule.discountValue)}% Off${
+                              offer.rule.maxDiscountAmount
+                                ? ` up to ${formatINR(Number(offer.rule.maxDiscountAmount))}`
+                                : ''
+                            }`}
+                        {offer.rule.minOrderAmount
+                          ? ` · Min ₹${Number(offer.rule.minOrderAmount).toLocaleString('en-IN')}`
+                          : ''}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="text-right shrink-0">
+                    {offer.savings > 0 ? (
+                      <>
+                        <p className="text-xs font-extrabold text-emerald-600 dark:text-emerald-400">
+                          -{formatINR(offer.savings)}
+                        </p>
+                        <p className="text-[11px] font-bold text-foreground">
+                          {formatINR(offer.effectivePrice)}
+                        </p>
+                      </>
+                    ) : (
+                      <span className="text-[10px] font-semibold text-amber-600">Not eligible</span>
+                    )}
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        </DialogContent>
+      </Dialog>
     </main>
   )
 }

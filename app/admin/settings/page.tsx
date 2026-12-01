@@ -59,17 +59,28 @@ export default function AdminSettingsPage() {
   })
 
   useEffect(() => {
-    const token = Cookies.get('accessToken')
-    fetch('/api/admin/invoice-settings', {
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-    })
-      .then(r => (r.ok ? r.json() : null))
-      .then(json => {
-        if (json?.data) {
-          setInvoiceSettings(prev => ({ ...prev, ...json.data }))
+    apiClient
+      .getAdminInvoiceSettings()
+      .then((res) => {
+        if (res.data?.data) {
+          setInvoiceSettings((prev) => ({ ...prev, ...res.data.data }))
         }
       })
-      .catch(() => {})
+      .catch((err: any) => {
+        const status = err?.response?.status
+        if (status && status !== 404 && status !== 405) return
+        const token = Cookies.get('accessToken')
+        fetch('/api/admin/invoice-settings', {
+          headers: token ? { Authorization: `Bearer ${token}` } : {},
+        })
+          .then((r) => (r.ok ? r.json() : null))
+          .then((json) => {
+            if (json?.data) {
+              setInvoiceSettings((prev) => ({ ...prev, ...json.data }))
+            }
+          })
+          .catch(() => {})
+      })
   }, [])
 
   useEffect(() => {
@@ -181,22 +192,30 @@ export default function AdminSettingsPage() {
         console.warn('Backend API update notice: Saved to local single source of truth.', apiErr)
       }
 
-      // 4. Persist Invoice & Tax Configuration
-      const token = Cookies.get('accessToken')
-      await fetch('/api/admin/invoice-settings', {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify({
-          ...invoiceSettings,
-          legalBusinessName: invoiceSettings.legalBusinessName || dto.storeName,
-          storeAddress: invoiceSettings.storeAddress || dto.storeAddress,
-          supportPhone: invoiceSettings.supportPhone || dto.supportPhone,
-          supportEmail: invoiceSettings.supportEmail || dto.supportEmail,
-        }),
-      }).catch(() => {})
+      // 4. Persist Invoice & Tax Configuration to Spring Boot (fallback gracefully if 404 during rollout)
+      const invoicePayload = {
+        ...invoiceSettings,
+        legalBusinessName: invoiceSettings.legalBusinessName || dto.storeName,
+        storeAddress: invoiceSettings.storeAddress || dto.storeAddress,
+        supportPhone: invoiceSettings.supportPhone || dto.supportPhone,
+        supportEmail: invoiceSettings.supportEmail || dto.supportEmail,
+      }
+      try {
+        await apiClient.updateAdminInvoiceSettings(invoicePayload)
+      } catch (invErr: any) {
+        const status = invErr?.response?.status
+        if (!status || status === 404 || status === 405) {
+          const token = Cookies.get('accessToken')
+          await fetch('/api/admin/invoice-settings', {
+            method: 'PUT',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            },
+            body: JSON.stringify(invoicePayload),
+          }).catch(() => {})
+        }
+      }
 
       setSuccess('Store settings saved successfully! Website updated in real-time.')
       setTimeout(() => setSuccess(''), 4000)

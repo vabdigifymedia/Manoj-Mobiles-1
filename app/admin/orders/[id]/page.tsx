@@ -22,6 +22,7 @@ import {
   buildSellerDetails,
   formatCompleteAddress,
   isSameBillingAsShipping,
+  mapBackendInvoiceToResolved,
   resolveOrderInvoiceData,
   type ResolvedOrderInvoiceData,
 } from '@/lib/invoiceCalculator'
@@ -124,6 +125,7 @@ export default function AdminOrderDetailsPage() {
   const [resolvedInvoice, setResolvedInvoice] = useState<ResolvedOrderInvoiceData | null>(null)
   const [loadingInvoiceMeta, setLoadingInvoiceMeta] = useState(false)
   const [generatingInvoice, setGeneratingInvoice] = useState(false)
+  const [invoiceNotice, setInvoiceNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
   const [downloadingPdf, setDownloadingPdf] = useState(false)
   const [showInvoicePreview, setShowInvoicePreview] = useState(false)
   const [copiedContactField, setCopiedContactField] = useState<string | null>(null)
@@ -158,6 +160,26 @@ export default function AdminOrderDetailsPage() {
   const fetchOrderInvoiceMetadata = async () => {
     try {
       setLoadingInvoiceMeta(true)
+      try {
+        const res = await apiClient.getAdminOrderInvoice(id)
+        const dto = res.data?.data
+        if (dto) {
+          const mapped = mapBackendInvoiceToResolved(dto, order)
+          setResolvedInvoice(mapped)
+          if (mapped.invoiceNumber) {
+            setOrder((prev) =>
+              prev ? { ...prev, invoiceNumber: mapped.invoiceNumber || undefined, invoiceDate: mapped.invoiceDate } : prev
+            )
+          }
+          return
+        }
+      } catch (err: any) {
+        const status = err?.response?.status
+        if (status && status !== 404 && status !== 405) {
+          throw err
+        }
+      }
+
       const token = Cookies.get('accessToken')
       const res = await fetch(`/api/admin/orders-meta/${encodeURIComponent(id)}`, {
         headers: token ? { Authorization: `Bearer ${token}` } : {},
@@ -177,7 +199,36 @@ export default function AdminOrderDetailsPage() {
   const handleGenerateInvoice = async (): Promise<ResolvedOrderInvoiceData | null> => {
     if (!order) return null
     setGeneratingInvoice(true)
+    setInvoiceNotice(null)
     try {
+      try {
+        const res = await apiClient.generateAdminOrderInvoice(order.id)
+        const dto = res.data?.data
+        if (dto) {
+          const mapped = mapBackendInvoiceToResolved(dto, order)
+          setResolvedInvoice(mapped)
+          if (mapped.invoiceNumber) {
+            setOrder((prev) =>
+              prev ? { ...prev, invoiceNumber: mapped.invoiceNumber || undefined, invoiceDate: mapped.invoiceDate } : prev
+            )
+            setInvoiceNotice({
+              type: 'success',
+              text: `Invoice ${mapped.invoiceNumber} assigned.`,
+            })
+          }
+          return mapped
+        }
+      } catch (err: any) {
+        const status = err?.response?.status
+        if (status && status !== 404 && status !== 405) {
+          setInvoiceNotice({
+            type: 'error',
+            text: err?.response?.data?.message || 'Failed to generate invoice from backend.',
+          })
+          return null
+        }
+      }
+
       const token = Cookies.get('accessToken')
       const res = await fetch(`/api/admin/orders-meta/${encodeURIComponent(order.id)}`, {
         method: 'POST',
@@ -190,6 +241,11 @@ export default function AdminOrderDetailsPage() {
           return json.data as ResolvedOrderInvoiceData
         }
       }
+      const errJson = await res.json().catch(() => null)
+      setInvoiceNotice({
+        type: 'error',
+        text: errJson?.message || 'Unable to generate invoice. Please retry.',
+      })
       return null
     } finally {
       setGeneratingInvoice(false)
@@ -1556,7 +1612,12 @@ export default function AdminOrderDetailsPage() {
                 {(activeInvoice?.summary.couponDiscount ?? 0) > 0 && (
                   <div className="flex justify-between items-center text-emerald-600">
                     <span className="font-bold">
-                      Coupon{activeInvoice?.summary.couponCode ? ` (${activeInvoice.summary.couponCode})` : ''}
+                      {activeInvoice?.summary.discountLabel ||
+                        (order.appliedCardName
+                          ? `Card Discount (${order.appliedCardName})`
+                          : activeInvoice?.summary.couponCode
+                            ? `Coupon (${activeInvoice.summary.couponCode})`
+                            : 'Discount')}
                     </span>
                     <span className="font-bold">-{formatINR(activeInvoice?.summary.couponDiscount ?? 0)}</span>
                   </div>
@@ -1691,6 +1752,17 @@ export default function AdminOrderDetailsPage() {
                       {generatingInvoice ? <FaSpinner size={12} className="animate-spin" /> : <FaFileInvoice size={12} />}
                       {generatingInvoice ? 'Generating...' : 'Generate Invoice'}
                     </button>
+                  </div>
+                )}
+                {invoiceNotice && (
+                  <div
+                    className={`rounded-xl px-3 py-2 text-[11px] font-semibold border ${
+                      invoiceNotice.type === 'success'
+                        ? 'bg-emerald-50 border-emerald-200 text-emerald-700 dark:bg-emerald-950/30 dark:border-emerald-900/50 dark:text-emerald-300'
+                        : 'bg-red-50 border-red-200 text-red-700 dark:bg-red-950/30 dark:border-red-900/50 dark:text-red-300'
+                    }`}
+                  >
+                    {invoiceNotice.text}
                   </div>
                 )}
               </div>

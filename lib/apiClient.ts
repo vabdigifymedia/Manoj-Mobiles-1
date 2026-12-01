@@ -1051,6 +1051,59 @@ export const apiClient = {
     axiosInstance.patch<ApiResponse<import('./types').DeliveryPartnerResponseDTO>>(`/api/admin/delivery-partners/${id}/toggle-status`),
   deleteAdminDeliveryPartner: (id: string) =>
     axiosInstance.delete<ApiResponse<void>>(`/api/admin/delivery-partners/${id}`),
+
+  // --- Bank Cards & Per-Product Card Discounts ---
+  getAdminBankCards: () =>
+    axiosInstance.get<ApiResponse<import('./types').BankCardResponseDTO[]>>('/api/admin/bank-cards'),
+
+  createAdminBankCard: (dto: import('./types').CreateBankCardRequestDTO) =>
+    axiosInstance.post<ApiResponse<import('./types').BankCardResponseDTO>>('/api/admin/bank-cards', dto),
+
+  updateAdminBankCard: (id: string, dto: import('./types').UpdateBankCardRequestDTO) =>
+    axiosInstance.put<ApiResponse<import('./types').BankCardResponseDTO>>(`/api/admin/bank-cards/${id}`, dto),
+
+  toggleAdminBankCardStatus: (id: string) =>
+    axiosInstance.patch<ApiResponse<import('./types').BankCardResponseDTO>>(`/api/admin/bank-cards/${id}/toggle-status`),
+
+  deleteAdminBankCard: (id: string) =>
+    axiosInstance.delete<ApiResponse<void>>(`/api/admin/bank-cards/${id}`),
+
+  getPublicBankCards: () =>
+    axiosInstance.get<ApiResponse<import('./types').BankCardResponseDTO[]>>('/api/public/bank-cards'),
+
+  getCartBankOffers: (items: import('./types').CartBankOfferItemInput[]) =>
+    axiosInstance.post<ApiResponse<import('./types').CartBankOfferOptionDTO[]>>('/api/public/bank-cards/cart-offers', { items }),
+
+  saveProductCardDiscounts: (
+    productId: string,
+    cardDiscounts: import('./types').ProductCardDiscountInputDTO[]
+  ) =>
+    axiosInstance.put<ApiResponse<import('./types').ProductCardDiscountDTO[]>>(
+      `/api/products/${productId}/card-discounts`,
+      { cardDiscounts }
+    ),
+
+  // --- Backend Sequential Invoices & Tax Settings ---
+  generateAdminOrderInvoice: (orderId: string) =>
+    axiosInstance.post<ApiResponse<import('./types').BackendOrderInvoiceDTO>>(
+      `/api/admin/orders/${encodeURIComponent(orderId)}/invoice/generate`
+    ),
+
+  getAdminOrderInvoice: (orderId: string) =>
+    axiosInstance.get<ApiResponse<import('./types').BackendOrderInvoiceDTO>>(
+      `/api/admin/orders/${encodeURIComponent(orderId)}/invoice`
+    ),
+
+  getCustomerOrderInvoice: (orderId: string) =>
+    axiosInstance.get<ApiResponse<import('./types').BackendOrderInvoiceDTO>>(
+      `/api/user/orders/${encodeURIComponent(orderId)}/invoice`
+    ),
+
+  getAdminInvoiceSettings: () =>
+    axiosInstance.get<ApiResponse<import('./types').InvoiceSettingsDTO>>('/api/admin/invoice-settings'),
+
+  updateAdminInvoiceSettings: (dto: Partial<import('./types').InvoiceSettingsDTO>) =>
+    axiosInstance.put<ApiResponse<import('./types').InvoiceSettingsDTO>>('/api/admin/invoice-settings', dto),
 }
 
 // ===========================

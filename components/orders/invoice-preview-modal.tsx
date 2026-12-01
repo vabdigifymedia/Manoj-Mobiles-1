@@ -350,8 +350,12 @@ export function InvoiceDocumentSheet({ invoice }: { invoice: ResolvedOrderInvoic
               {invoice.summary.couponDiscount > 0 && (
                 <div className="flex justify-between text-emerald-700">
                   <span>
-                    Coupon Discount
-                    {invoice.summary.couponCode ? ` (${invoice.summary.couponCode})` : ''}
+                    {invoice.summary.discountLabel ||
+                      (invoice.summary.appliedCardName
+                        ? `Card Discount (${invoice.summary.appliedCardName})`
+                        : invoice.summary.couponCode
+                          ? `Coupon Discount (${invoice.summary.couponCode})`
+                          : 'Card / Instant Discount')}
                   </span>
                   <span className="font-semibold">-{formatINR(invoice.summary.couponDiscount)}</span>
                 </div>

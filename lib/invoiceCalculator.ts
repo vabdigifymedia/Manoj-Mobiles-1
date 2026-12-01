@@ -1,4 +1,8 @@
-import type { OrderResponseDTO, StoreSettingResponseDTO } from './types'
+import type {
+  BackendOrderInvoiceDTO,
+  OrderResponseDTO,
+  StoreSettingResponseDTO,
+} from './types'
 
 export interface CustomerInfoSnapshot {
   fullName: string
@@ -108,6 +112,8 @@ export interface InvoiceTaxSummary {
   productDiscount: number
   couponDiscount: number
   couponCode: string | null
+  appliedCardName?: string | null
+  discountLabel?: string | null
   deliveryCharge: number
   taxableAmount: number
   totalTax: number
@@ -508,9 +514,19 @@ export function resolveOrderInvoiceData(params: {
   const amountPaid = isPaid ? grandTotal : 0
   const balanceDue = isPaid || isCancelledOrRefunded ? 0 : grandTotal
 
-  const assignedInvoiceNumber = metadata?.invoiceNumber || order.invoiceNumber || null
-  const invoiceDate = metadata?.invoiceDate || order.paidAt || (assignedInvoiceNumber ? order.placedAt : null)
+  const assignedInvoiceNumber = order.invoiceNumber || metadata?.invoiceNumber || null
+  const invoiceDate =
+    order.invoiceDate ||
+    metadata?.invoiceDate ||
+    order.paidAt ||
+    (assignedInvoiceNumber ? order.placedAt : null)
   const invoiceTitle: 'TAX INVOICE' | 'INVOICE' = seller.gstin ? 'TAX INVOICE' : 'INVOICE'
+  const appliedCardName = order.appliedCardName || null
+  const discountLabel = appliedCardName
+    ? `Card Discount (${appliedCardName})`
+    : metadata?.couponCode
+      ? `Coupon Discount (${metadata.couponCode})`
+      : 'Discount'
 
   return {
     orderId: order.id,
@@ -537,6 +553,8 @@ export function resolveOrderInvoiceData(params: {
       productDiscount,
       couponDiscount,
       couponCode: metadata?.couponCode || null,
+      appliedCardName,
+      discountLabel,
       deliveryCharge,
       taxableAmount,
       totalTax,
@@ -546,6 +564,225 @@ export function resolveOrderInvoiceData(params: {
       igstAmount,
       effectiveTaxPercent,
       pricesIncludeTax,
+      grandTotal,
+      amountPaid,
+      balanceDue,
+    },
+    hasStoredCustomerDetails: Boolean(customer.fullName || customer.mobile || customer.email),
+  }
+}
+
+/**
+ * Adapts the structured backend GST Invoice DTO into ResolvedOrderInvoiceData for preview & PDF generation.
+ */
+export function mapBackendInvoiceToResolved(
+  dto: BackendOrderInvoiceDTO,
+  fallbackOrder?: OrderResponseDTO | null
+): ResolvedOrderInvoiceData {
+  const seller = buildSellerDetails(null, dto.seller || undefined)
+
+  const shippingAddress = parseStructuredAddress(
+    fallbackOrder?.address || null,
+    (dto.shippingAddress as Partial<StructuredAddressSnapshot>) || null
+  )
+  const customer: CustomerInfoSnapshot = {
+    fullName:
+      dto.customer?.fullName?.trim() ||
+      fallbackOrder?.customerName?.trim() ||
+      fallbackOrder?.address?.recipientName?.trim() ||
+      '',
+    mobile:
+      dto.customer?.mobile?.trim() ||
+      fallbackOrder?.customerPhone?.trim() ||
+      fallbackOrder?.address?.phone?.trim() ||
+      '',
+    email: dto.customer?.email?.trim() || fallbackOrder?.customerEmail?.trim() || '',
+  }
+
+  const rawBilling = dto.billingAddress as Partial<BillingAddressSnapshot> | null
+  const billingAddress: BillingAddressSnapshot =
+    rawBilling && rawBilling.sameAsShipping === false
+      ? {
+          sameAsShipping: false,
+          fullName: rawBilling.fullName || customer.fullName,
+          mobile: rawBilling.mobile || customer.mobile,
+          email: rawBilling.email || customer.email,
+          houseNumber: rawBilling.houseNumber,
+          streetArea: rawBilling.streetArea,
+          landmark: rawBilling.landmark,
+          addressLine: rawBilling.addressLine || '',
+          city: rawBilling.city || '',
+          state: rawBilling.state || '',
+          pincode: rawBilling.pincode || '',
+        }
+      : {
+          sameAsShipping: true,
+          fullName: customer.fullName,
+          mobile: customer.mobile,
+          email: customer.email,
+          houseNumber: shippingAddress.houseNumber,
+          streetArea: shippingAddress.streetArea,
+          landmark: shippingAddress.landmark,
+          addressLine: shippingAddress.addressLine,
+          city: shippingAddress.city,
+          state: shippingAddress.state,
+          pincode: shippingAddress.pincode,
+        }
+
+  const dtoItems = Array.isArray(dto.items) ? dto.items : []
+  const items: InvoiceLineItem[] =
+    dtoItems.length > 0
+      ? dtoItems.map((item, idx) => {
+          const qty = Math.max(1, Number(item.qty || 1))
+          const unitPrice = round2(Number(item.unitPrice || 0))
+          const lineTotal = round2(Number(item.lineTotal || unitPrice * qty))
+          const taxableValue = round2(Number(item.taxableValue ?? lineTotal))
+          const taxAmount = round2(Number(item.taxAmount ?? 0))
+          const mrp = item.mrp && item.mrp > unitPrice ? round2(item.mrp) : unitPrice
+          return {
+            serialNo: item.serialNo || idx + 1,
+            id: item.id || `${dto.orderId}-item-${idx}`,
+            variantId: item.variantId || '',
+            productName: item.productName,
+            variantName: item.variantName || 'Default',
+            sku: item.sku?.trim() || 'Not Available',
+            qty,
+            mrp,
+            unitPrice,
+            discountAmount: round2(Number(item.discountAmount ?? Math.max(0, (mrp - unitPrice) * qty))),
+            taxRatePercent: item.taxRatePercent != null ? Number(item.taxRatePercent) : null,
+            taxableValue,
+            taxAmount,
+            lineTotal,
+            primaryImageUrl: item.primaryImageUrl,
+          }
+        })
+      : fallbackOrder
+        ? resolveOrderInvoiceData({ order: fallbackOrder, seller }).items
+        : []
+
+  const sum = dto.summary || {}
+  const subtotal = round2(
+    Number(
+      sum.subtotalSelling ??
+        items.reduce((acc, item) => acc + round2(item.unitPrice * item.qty), 0)
+    )
+  )
+  const productDiscount = round2(
+    Number(sum.mrpSavings ?? items.reduce((acc, item) => acc + item.discountAmount, 0))
+  )
+  const mrpTotal = round2(subtotal + productDiscount)
+  const discountAmount = round2(
+    Number(sum.discountAmount ?? dto.discountAmount ?? fallbackOrder?.discountAmount ?? 0)
+  )
+  const deliveryCharge = round2(
+    Number(sum.deliveryCharge ?? dto.deliveryCharge ?? fallbackOrder?.deliveryCharge ?? 0)
+  )
+  const totalTax = round2(
+    Number(
+      sum.taxTotal ??
+        dto.gstAmount ??
+        fallbackOrder?.gstAmount ??
+        items.reduce((acc, item) => acc + item.taxAmount, 0)
+    )
+  )
+  const taxableAmount = round2(
+    Number(sum.taxableValue ?? items.reduce((acc, item) => acc + item.taxableValue, 0))
+  )
+  const grandTotal = round2(
+    Number(
+      sum.grandTotal ??
+        dto.totalAmount ??
+        fallbackOrder?.totalAmount ??
+        Math.max(0, subtotal - discountAmount + deliveryCharge)
+    )
+  )
+
+  const paymentStatus = String(dto.paymentStatus || fallbackOrder?.paymentStatus || 'PENDING')
+  const orderStatus = (dto.orderStatus || fallbackOrder?.orderStatus || 'PLACED') as OrderResponseDTO['orderStatus']
+  const isPaid = paymentStatus === 'SUCCESS'
+  const isCancelledOrRefunded = orderStatus === 'CANCELLED' || paymentStatus === 'REFUNDED'
+  const amountPaid = round2(Number(sum.amountPaid ?? (isPaid ? grandTotal : 0)))
+  const balanceDue = round2(
+    Number(sum.balanceDue ?? (isPaid || isCancelledOrRefunded ? 0 : grandTotal))
+  )
+
+  let cgstAmount = round2(Number(sum.cgstTotal ?? 0))
+  let sgstAmount = round2(Number(sum.sgstTotal ?? 0))
+  let igstAmount = round2(Number(sum.igstTotal ?? 0))
+  let taxMode: GstTaxMode = 'NONE'
+
+  if (igstAmount > 0 || (dto.isInterstate && totalTax > 0)) {
+    taxMode = 'INTER_STATE'
+    if (igstAmount <= 0) igstAmount = totalTax
+  } else if (cgstAmount > 0 || sgstAmount > 0) {
+    taxMode = 'INTRA_STATE'
+  } else if (totalTax > 0) {
+    const sellerNorm = normalizeIndianState(seller.sellerState)
+    const buyerNorm = normalizeIndianState(billingAddress.state || shippingAddress.state)
+    if (sellerNorm && buyerNorm) {
+      if (sellerNorm === buyerNorm) {
+        taxMode = 'INTRA_STATE'
+        cgstAmount = round2(totalTax / 2)
+        sgstAmount = round2(totalTax - cgstAmount)
+      } else {
+        taxMode = 'INTER_STATE'
+        igstAmount = totalTax
+      }
+    } else {
+      taxMode = 'COMBINED_GST'
+    }
+  }
+
+  const distinctRates = Array.from(
+    new Set(items.map((i) => i.taxRatePercent).filter((r): r is number => r != null && r > 0))
+  )
+  const effectiveTaxPercent =
+    distinctRates.length === 1
+      ? distinctRates[0]
+      : taxableAmount > 0 && totalTax > 0
+        ? round2((totalTax / taxableAmount) * 100)
+        : null
+
+  const appliedCardName = dto.appliedCardName || fallbackOrder?.appliedCardName || null
+  const discountLabel = appliedCardName ? `Card Discount (${appliedCardName})` : 'Card / Instant Discount'
+
+  return {
+    orderId: dto.orderId || fallbackOrder?.id || '',
+    orderNumber: dto.orderNumber || fallbackOrder?.orderNumber || '',
+    invoiceTitle: seller.gstin ? 'TAX INVOICE' : 'INVOICE',
+    invoiceNumber: dto.invoiceNumber ?? fallbackOrder?.invoiceNumber ?? null,
+    invoiceDate: dto.invoiceDate ?? fallbackOrder?.invoiceDate ?? dto.paidAt ?? null,
+    placedAt: dto.placedAt || fallbackOrder?.placedAt || new Date().toISOString(),
+    orderStatus,
+    seller,
+    customer,
+    shippingAddress,
+    billingAddress,
+    payment: {
+      method: dto.paymentMethod || fallbackOrder?.paymentMethod || 'ONLINE',
+      status: paymentStatus,
+      txnId: dto.txnId || fallbackOrder?.txnId || null,
+      paidAt: dto.paidAt || fallbackOrder?.paidAt || null,
+    },
+    items,
+    summary: {
+      subtotal,
+      mrpTotal,
+      productDiscount,
+      couponDiscount: discountAmount,
+      couponCode: null,
+      appliedCardName,
+      discountLabel,
+      deliveryCharge,
+      taxableAmount,
+      totalTax,
+      taxMode,
+      cgstAmount,
+      sgstAmount,
+      igstAmount,
+      effectiveTaxPercent,
+      pricesIncludeTax: seller.pricesIncludeTax,
       grandTotal,
       amountPaid,
       balanceDue,
