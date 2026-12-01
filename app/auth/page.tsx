@@ -76,12 +76,17 @@ export default function AuthPage() {
   const [error, setError] = useState('')
   const [userNameGreeting, setUserNameGreeting] = useState('')
 
+  const fetchCartRef = useRef(fetchCart)
+  fetchCartRef.current = fetchCart
+  const handledAuthOAuthRef = useRef(false)
+
   // Handle direct OAuth2 redirect params returned on `/auth` (?token=... or ?error=...)
   useEffect(() => {
-    if (typeof window === 'undefined') return
+    if (typeof window === 'undefined' || handledAuthOAuthRef.current) return
     const parsed = parseOAuthCallbackParams(window.location.search, window.location.hash)
     if (!parsed.token && !parsed.error) return
 
+    handledAuthOAuthRef.current = true
     const urlParams = new URLSearchParams(window.location.search)
     const explicitRedirect = urlParams.get('redirect')
     const cleanUrl = explicitRedirect
@@ -104,13 +109,13 @@ export default function AuthPage() {
           setAuthMode('login')
           setStep('success')
           try {
-            await fetchCart()
+            await fetchCartRef.current()
           } catch {}
           setTimeout(() => {
             window.location.href = explicitRedirect
               ? sanitizeRedirectPath(explicitRedirect)
               : redirectTarget
-          }, 800)
+          }, 600)
         })
         .catch((err: any) => {
           setError(err?.message || 'Google sign-in failed. Please try again.')
@@ -119,7 +124,7 @@ export default function AuthPage() {
           setGoogleLoading(false)
         })
     }
-  }, [fetchCart])
+  }, [])
 
   const handleGoogleSignIn = () => {
     if (loading || googleLoading || typeof window === 'undefined') return

@@ -1,5 +1,4 @@
 import Cookies from 'js-cookie'
-import { apiClient } from './apiClient'
 import { API_BASE_URL } from './apiConfig'
 
 export const OAUTH_REDIRECT_STORAGE_KEY = 'manoj_oauth_post_login_redirect'
@@ -92,9 +91,30 @@ export function formatOAuthErrorMessage(rawError: string): string {
   return rawError.replace(/_/g, ' ')
 }
 
+function decodeJwtClaims(token: string): Record<string, any> | null {
+  try {
+    const parts = token.split('.')
+    if (parts.length < 2) return null
+    const base64Url = parts[1].replace(/-/g, '+').replace(/_/g, '/')
+    const padded = base64Url + '='.repeat((4 - (base64Url.length % 4)) % 4)
+    const decoded = atob(padded)
+    const jsonStr = decodeURIComponent(
+      Array.from(decoded)
+        .map((c) => '%' + c.charCodeAt(0).toString(16).padStart(2, '0'))
+        .join('')
+    )
+    return JSON.parse(jsonStr)
+  } catch {
+    return null
+  }
+}
+
+const inFlightLogins = new Map<string, Promise<{ name: string; redirectTarget: string }>>()
+
 /**
- * Persists OAuth JWT cookies, hydrates missing profile metadata from `/api/users/profile`,
- * clears the stored post-login redirect key, and returns the destination URL + display name.
+ * Persists OAuth JWT cookies, hydrates missing profile metadata safely,
+ * clears the stored post-login redirect key, and returns destination URL + display name.
+ * Deduplicated per token so double-mounts/re-renders never race or drop tokens.
  */
 export async function completeOAuthLogin(
   params: OAuthCallbackParams
@@ -103,45 +123,64 @@ export async function completeOAuthLogin(
     throw new Error('Missing authentication token from Google OAuth callback.')
   }
 
-  Cookies.set('accessToken', params.token, { expires: 1 })
-  if (params.refreshToken) {
-    Cookies.set('refreshToken', params.refreshToken, { expires: 7 })
+  const existingPromise = inFlightLogins.get(params.token)
+  if (existingPromise) {
+    return existingPromise
   }
 
-  let resolvedUserId = params.userId
-  let resolvedName = params.name
-  const resolvedRole = params.role || 'CUSTOMER'
+  const runPromise = (async () => {
+    const token = params.token!
+    const jwtClaims = decodeJwtClaims(token)
 
-  if (!resolvedUserId || !resolvedName) {
-    try {
-      const profileRes = await apiClient.getUserProfile()
-      const profile = profileRes.data?.data
-      if (profile) {
-        resolvedUserId = resolvedUserId || profile.id
-        resolvedName = resolvedName || profile.name
+    Cookies.set('accessToken', token, { expires: 1 })
+    if (params.refreshToken) {
+      Cookies.set('refreshToken', params.refreshToken, { expires: 7 })
+    }
+
+    let resolvedUserId = params.userId || jwtClaims?.userId || jwtClaims?.sub || null
+    let resolvedName = params.name || jwtClaims?.name || null
+    let resolvedRole = params.role || jwtClaims?.role || 'CUSTOMER'
+
+    if (!resolvedUserId || !resolvedName) {
+      try {
+        const res = await fetch(`${API_BASE_URL}/api/users/profile`, {
+          headers: { Authorization: `Bearer ${token}` },
+        })
+        if (res.ok) {
+          const json = await res.json().catch(() => null)
+          const profile = json?.data
+          if (profile) {
+            resolvedUserId = resolvedUserId || profile.id || null
+            resolvedName = resolvedName || profile.name || null
+            resolvedRole = params.role || profile.role || resolvedRole
+          }
+        }
+      } catch {
+        // Proceed safely even if profile enrichment request fails
       }
-    } catch {
-      // Proceed cleanly even if profile fetch is unavailable or optional
     }
-  }
 
-  if (resolvedUserId) {
-    Cookies.set('userId', resolvedUserId, { expires: 7 })
-  }
-  const finalName = resolvedName || 'Customer'
-  Cookies.set('userName', finalName, { expires: 7 })
-  Cookies.set('userRole', resolvedRole, { expires: 7 })
-
-  let redirectTarget = '/account'
-  if (typeof window !== 'undefined') {
-    try {
-      const stored = sessionStorage.getItem(OAUTH_REDIRECT_STORAGE_KEY)
-      sessionStorage.removeItem(OAUTH_REDIRECT_STORAGE_KEY)
-      redirectTarget = sanitizeRedirectPath(stored)
-    } catch {
-      redirectTarget = '/account'
+    if (resolvedUserId) {
+      Cookies.set('userId', String(resolvedUserId), { expires: 7 })
     }
-  }
+    const finalName = resolvedName || 'Customer'
+    Cookies.set('userName', String(finalName), { expires: 7 })
+    Cookies.set('userRole', String(resolvedRole), { expires: 7 })
 
-  return { name: finalName, redirectTarget }
+    let redirectTarget = '/account'
+    if (typeof window !== 'undefined') {
+      try {
+        const stored = sessionStorage.getItem(OAUTH_REDIRECT_STORAGE_KEY)
+        sessionStorage.removeItem(OAUTH_REDIRECT_STORAGE_KEY)
+        redirectTarget = sanitizeRedirectPath(stored)
+      } catch {
+        redirectTarget = '/account'
+      }
+    }
+
+    return { name: String(finalName), redirectTarget }
+  })()
+
+  inFlightLogins.set(params.token, runPromise)
+  return runPromise
 }

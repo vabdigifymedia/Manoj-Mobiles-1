@@ -2,44 +2,51 @@
 
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
-import { useSearchParams } from 'next/navigation'
 import { AlertCircle, ArrowLeft, CheckCircle2 } from 'lucide-react'
 import {
   completeOAuthLogin,
   formatOAuthErrorMessage,
   parseOAuthCallbackParams,
+  type OAuthCallbackParams,
 } from '@/lib/googleOAuth'
 
+// Preserves the initially captured callback params across React StrictMode remounts
+// or Next.js router updates after stripping sensitive tokens from the browser URL.
+let cachedInitialParse: { pathname: string; parsed: OAuthCallbackParams } | null = null
+
 export function GoogleOAuthCallback() {
-  const searchParams = useSearchParams()
   const [status, setStatus] = useState<'loading' | 'success' | 'error'>('loading')
   const [errorMessage, setErrorMessage] = useState('')
   const [userName, setUserName] = useState('')
 
   useEffect(() => {
-    let active = true
+    let isMounted = true
 
     const finishLogin = async () => {
-      const searchStr = searchParams.toString()
-      const hashStr = typeof window !== 'undefined' ? window.location.hash : ''
-      const parsed = parseOAuthCallbackParams(searchStr, hashStr)
+      if (typeof window === 'undefined') return
 
-      // Strip sensitive tokens or errors from the browser history immediately
-      if (typeof window !== 'undefined' && (searchStr || hashStr)) {
+      const currentPath = window.location.pathname
+      let parsed = parseOAuthCallbackParams(window.location.search, window.location.hash)
+
+      if (parsed.token || parsed.error) {
+        cachedInitialParse = { pathname: currentPath, parsed }
+        // Strip sensitive query/hash parameters once safely cached in memory
         try {
-          window.history.replaceState({}, document.title, window.location.pathname)
+          window.history.replaceState({}, document.title, currentPath)
         } catch {}
+      } else if (cachedInitialParse && cachedInitialParse.pathname === currentPath) {
+        parsed = cachedInitialParse.parsed
       }
 
       if (parsed.error) {
-        if (!active) return
+        if (!isMounted) return
         setErrorMessage(formatOAuthErrorMessage(parsed.error))
         setStatus('error')
         return
       }
 
       if (!parsed.token) {
-        if (!active) return
+        if (!isMounted) return
         setErrorMessage('Google sign-in did not return an access token. Please try again.')
         setStatus('error')
         return
@@ -47,14 +54,14 @@ export function GoogleOAuthCallback() {
 
       try {
         const result = await completeOAuthLogin(parsed)
-        if (!active) return
+        if (!isMounted) return
         setUserName(result.name)
         setStatus('success')
         setTimeout(() => {
           window.location.replace(result.redirectTarget)
-        }, 700)
+        }, 500)
       } catch (err: any) {
-        if (!active) return
+        if (!isMounted) return
         setErrorMessage(err?.message || 'Unable to complete Google sign-in. Please try again.')
         setStatus('error')
       }
@@ -62,9 +69,9 @@ export function GoogleOAuthCallback() {
 
     finishLogin()
     return () => {
-      active = false
+      isMounted = false
     }
-  }, [searchParams])
+  }, [])
 
   return (
     <div className="min-h-[70vh] w-full flex items-center justify-center px-4 py-12 bg-[var(--login-color-bg)]">
