@@ -28,6 +28,7 @@ import {
   FaStar,
   FaArrowUpRightFromSquare,
   FaArrowRotateLeft,
+  FaShieldHalved,
 } from 'react-icons/fa6'
 import { PanelLeftClose, PanelLeftOpen, Sun, Moon } from 'lucide-react'
 import { AuthProvider, useAuth } from '@/lib/auth-context'
@@ -174,6 +175,7 @@ function AdminShell({ children }: { children: React.ReactNode }) {
           { label: 'Categories', icon: FaTag, href: '/admin/categories' },
           { label: 'Brands', icon: FaAward, href: '/admin/brands' },
           { label: 'Bank Cards', icon: FaCreditCard, href: '/admin/cards' },
+          { label: 'Protection Plans', icon: FaShieldHalved, href: '/admin/protection-plans' },
           { label: 'Variant Templates', icon: FaTableColumns, href: '/admin/variant-templates' },
           { label: 'Spec Templates', icon: FaListCheck, href: '/admin/spec-templates' },
         ],

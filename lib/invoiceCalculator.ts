@@ -358,22 +358,27 @@ export function resolveOrderInvoiceData(params: {
   const prelimItems = rawItems.map((item, idx) => {
     const savedMeta = metadata?.itemMeta?.[item.variantId] || variantMetaById[item.variantId]
     const qty = Math.max(1, Number(item.qty || 1))
-    const unitPrice = round2(Number(item.price || 0))
+    const protectionUnit = Number(item.protectionPlanPrice || 0)
+    const unitPrice = round2(Number(item.price || 0) + protectionUnit)
     const lineSelling = round2(Number(item.subtotal || unitPrice * qty))
-    const mrpUnit = savedMeta?.mrp && savedMeta.mrp > unitPrice ? round2(savedMeta.mrp) : unitPrice
+    const mrpBase = savedMeta?.mrp && savedMeta.mrp > Number(item.price || 0) ? round2(savedMeta.mrp) : Number(item.price || 0)
+    const mrpUnit = round2(mrpBase + protectionUnit)
     const productDiscount = mrpUnit > unitPrice ? round2((mrpUnit - unitPrice) * qty) : 0
     const sku = (savedMeta?.sku || item.sku || '').trim()
     const taxRatePercent =
       savedMeta?.gstPercent != null && Number(savedMeta.gstPercent) > 0
         ? Number(savedMeta.gstPercent)
         : null
+    const variantLabel = item.protectionPlanName
+      ? `${item.variantName || 'Default'} + ${item.protectionPlanProvider || 'Onsitego'} ${item.protectionPlanName}${item.protectionPlanTenure ? ` (${item.protectionPlanTenure})` : ''}`
+      : item.variantName || 'Default'
 
     return {
       serialNo: idx + 1,
       id: item.id,
       variantId: item.variantId,
       productName: item.productName,
-      variantName: item.variantName || 'Default',
+      variantName: variantLabel,
       sku,
       qty,
       mrp: mrpUnit,

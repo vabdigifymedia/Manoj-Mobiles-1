@@ -2,14 +2,14 @@
 
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { FaTrashCan, FaMinus, FaPlus } from 'react-icons/fa6'
+import { FaTrashCan, FaMinus, FaPlus, FaShieldHalved } from 'react-icons/fa6'
 import { useStore } from '@/components/store-provider'
 import { useAuth } from '@/lib/auth-context'
 import { formatINR } from '@/lib/apiClient'
 
 export default function CartPage() {
   const router = useRouter()
-  const { cart, cartTotal, updateQuantity, removeFromCart, showToast } = useStore()
+  const { cart, cartTotal, updateQuantity, removeFromCart, updateCartProtectionPlan, showToast } = useStore()
   const { isAuthenticated } = useAuth()
   
   const items = cart?.items || []
@@ -42,6 +42,25 @@ export default function CartPage() {
                       {item.variantName}
                     </p>
                     <p className="text-sm font-semibold mt-2">{formatINR(item.currentPrice)}</p>
+                    {item.protectionPlanName && Number(item.protectionPlanPrice || 0) > 0 && (
+                      <div className="mt-2 inline-flex flex-wrap items-center gap-2 rounded-lg border border-teal-200 dark:border-zinc-700 bg-teal-50/70 dark:bg-zinc-900 px-2.5 py-1 text-[11px]">
+                        <FaShieldHalved size={11} className="text-teal-600 dark:text-teal-400" />
+                        <span className="font-bold text-foreground">
+                          {item.protectionPlanProvider || 'Onsitego'} {item.protectionPlanName}
+                          {item.protectionPlanTenure ? ` (${item.protectionPlanTenure})` : ''}
+                        </span>
+                        <span className="font-extrabold text-teal-700 dark:text-teal-300">
+                          +{formatINR(Number(item.protectionPlanPrice))} / unit
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => updateCartProtectionPlan(item.id, null)}
+                          className="text-rose-600 hover:underline font-semibold"
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    )}
                   </div>
                   
                   <div className="mt-4 flex items-center justify-between gap-4 sm:mt-0">

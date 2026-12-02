@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation'
 import { FaMicrochip, FaCircleCheck, FaArrowLeft, FaBolt, FaHardDrive, FaBatteryFull, FaCamera, FaShieldHalved, FaWifi, FaMobileScreen, FaComment, FaLocationDot, FaGear, FaBluetooth, FaMemory, FaTruckFast, FaStar, FaCartShopping, FaBoxesPacking, FaChevronDown, FaChevronUp, FaCreditCard } from 'react-icons/fa6'
 import { formatINR } from '@/lib/apiClient'
 import { resolveProductCardOffers } from '@/lib/cardDiscounts'
+import { resolveProtectionPlansForVariant } from '@/lib/protectionPlans'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { useStore } from '@/components/store-provider'
 import { useBulkInquiry } from '@/components/bulk-inquiry-provider'
@@ -98,11 +99,37 @@ export function ProductDetailClient({ product: initialProduct }: { product: Prod
   // Specifications collapsible state (See More / Show Less)
   const [specsExpanded, setSpecsExpanded] = useState(false)
   const [showAllCardOffers, setShowAllCardOffers] = useState(false)
+  const [selectedProtectionPlanId, setSelectedProtectionPlanId] = useState<string | null>(null)
 
   const cardOffers = useMemo(
     () => resolveProductCardOffers(selectedVariant?.sellingPrice || 0, product.cardDiscounts),
     [selectedVariant?.sellingPrice, product.cardDiscounts]
   )
+
+  const protectionOffers = useMemo(
+    () =>
+      resolveProtectionPlansForVariant(
+        selectedVariant?.id,
+        selectedVariant?.sellingPrice || 0,
+        product.protectionPlans
+      ),
+    [selectedVariant?.id, selectedVariant?.sellingPrice, product.protectionPlans]
+  )
+
+  const selectedProtection = useMemo(
+    () =>
+      protectionOffers.find((o) => o.rule.protectionPlanId === selectedProtectionPlanId) || null,
+    [protectionOffers, selectedProtectionPlanId]
+  )
+
+  useEffect(() => {
+    if (
+      selectedProtectionPlanId &&
+      !protectionOffers.some((o) => o.rule.protectionPlanId === selectedProtectionPlanId)
+    ) {
+      setSelectedProtectionPlanId(null)
+    }
+  }, [protectionOffers, selectedProtectionPlanId])
 
   const [selectedImage, setSelectedImage] = useState<string | null>(null)
   const [mobileImageIndex, setMobileImageIndex] = useState(0)
@@ -199,16 +226,26 @@ export function ProductDetailClient({ product: initialProduct }: { product: Prod
   const [deliveryOptions, setDeliveryOptions] = useState<DeliveryOptionsResponseDTO | null>(null)
   const [deliveryError, setDeliveryError] = useState('')
 
-  const { addToCart, toggleCompare, isInCompare, cart, hyperlocalEnabled } = useStore()
+  const { addToCart, updateCartProtectionPlan, toggleCompare, isInCompare, cart, hyperlocalEnabled } = useStore()
   const { isAuthenticated } = useAuth()
   const isCompared = isInCompare(selectedVariant.id)
   const router = useRouter()
 
-  const isVariantInCart = selectedVariant ? cart?.items?.some(i => i.variantId === selectedVariant.id || i.id === selectedVariant.id) : false
+  const existingCartItem = selectedVariant
+    ? cart?.items?.find((i) => i.variantId === selectedVariant.id || i.id === selectedVariant.id)
+    : undefined
+  const isVariantInCart = Boolean(
+    existingCartItem &&
+      (existingCartItem.protectionPlanId || null) === (selectedProtectionPlanId || null)
+  )
 
-  const handleAddToCart = () => {
+  const handleAddToCart = async () => {
     if (isVariantInCart) {
       router.push('/cart')
+      return
+    }
+    if (existingCartItem && (existingCartItem.protectionPlanId || null) !== (selectedProtectionPlanId || null)) {
+      await updateCartProtectionPlan(existingCartItem.id, selectedProtectionPlanId)
       return
     }
     if (selectedVariant) {
@@ -219,7 +256,12 @@ export function ProductDetailClient({ product: initialProduct }: { product: Prod
         sku: selectedVariant.sku,
         primaryImage: primaryImg,
         currentPrice: selectedVariant.sellingPrice,
-        priceAtAdd: selectedVariant.sellingPrice
+        priceAtAdd: selectedVariant.sellingPrice,
+        protectionPlanId: selectedProtection?.rule.protectionPlanId || null,
+        protectionPlanName: selectedProtection?.name || null,
+        protectionPlanProvider: selectedProtection?.providerName || null,
+        protectionPlanTenure: selectedProtection?.tenureLabel || null,
+        protectionPlanPrice: selectedProtection?.computedPrice || null,
       })
     }
   }
@@ -592,6 +634,117 @@ export function ProductDetailClient({ product: initialProduct }: { product: Prod
             </button>
           </div>
           */}
+
+          {protectionOffers.length > 0 && (
+            <div className="rounded-2xl border border-teal-200/80 dark:border-zinc-800 bg-teal-50/40 dark:bg-zinc-900/60 p-4 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs md:text-sm font-extrabold text-foreground flex items-center gap-2">
+                  <FaShieldHalved size={15} className="text-teal-600 dark:text-teal-400" />
+                  <span>Protect Your Device</span>
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-teal-600/10 text-teal-700 dark:bg-teal-950 dark:text-teal-300">
+                    Onsitego Add-On
+                  </span>
+                </p>
+                {selectedProtection && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedProtectionPlanId(null)}
+                    className="text-[11px] font-bold text-muted-foreground hover:text-foreground underline"
+                  >
+                    Clear plan
+                  </button>
+                )}
+              </div>
+
+              <div className="space-y-2">
+                {protectionOffers.map((offer) => {
+                  const isChecked = selectedProtectionPlanId === offer.rule.protectionPlanId
+                  return (
+                    <button
+                      key={offer.rule.protectionPlanId}
+                      type="button"
+                      onClick={() =>
+                        setSelectedProtectionPlanId((prev) =>
+                          prev === offer.rule.protectionPlanId ? null : offer.rule.protectionPlanId
+                        )
+                      }
+                      className={`w-full text-left rounded-xl border p-3 transition-all flex items-start justify-between gap-3 ${
+                        isChecked
+                          ? 'border-teal-600 bg-background ring-1 ring-teal-600/20 shadow-xs'
+                          : 'border-border bg-background/85 hover:border-teal-400/60'
+                      }`}
+                    >
+                      <div className="flex items-start gap-2.5 min-w-0">
+                        <div
+                          className={`mt-0.5 size-4 rounded border flex items-center justify-center shrink-0 transition-colors ${
+                            isChecked
+                              ? 'border-teal-600 bg-teal-600 text-white'
+                              : 'border-muted-foreground/40 bg-background'
+                          }`}
+                        >
+                          {isChecked && <FaCircleCheck size={10} />}
+                        </div>
+                        {offer.providerLogoUrl && (
+                          <div className="w-10 h-6 rounded border border-border bg-white p-0.5 flex items-center justify-center shrink-0 overflow-hidden mt-0.5">
+                            <img
+                              src={offer.providerLogoUrl}
+                              alt={offer.providerName}
+                              className="w-full h-full object-contain"
+                            />
+                          </div>
+                        )}
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-xs md:text-sm font-bold text-foreground">
+                              {offer.name}
+                            </span>
+                            <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-bold text-muted-foreground">
+                              {offer.tenureLabel}
+                            </span>
+                            {offer.launchOfferBadge && (
+                              <span className="rounded bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 px-1.5 py-0.5 text-[10px] font-bold">
+                                {offer.launchOfferBadge}
+                              </span>
+                            )}
+                          </div>
+                          {offer.coverageSummary && (
+                            <p className="text-[11px] text-muted-foreground mt-0.5">
+                              {offer.coverageSummary}
+                            </p>
+                          )}
+                          {offer.coPayText && (
+                            <p className="text-[10px] text-muted-foreground/80 mt-0.5">
+                              Co-Pay: {offer.coPayText}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="text-right shrink-0">
+                        <p className="text-xs md:text-sm font-black text-foreground">
+                          +{formatINR(offer.computedPrice)}
+                        </p>
+                        {offer.rule.pricingType === 'PERCENT' && (
+                          <p className="text-[10px] text-muted-foreground">
+                            {Number(offer.rule.priceValue)}% of price
+                          </p>
+                        )}
+                      </div>
+                    </button>
+                  )
+                })}
+              </div>
+
+              {selectedProtection && (
+                <div className="flex items-center justify-between pt-2 border-t border-teal-200/70 dark:border-zinc-800 text-xs font-bold">
+                  <span className="text-muted-foreground">Total with Protection Plan:</span>
+                  <span className="text-foreground text-sm">
+                    {formatINR(selectedVariant.sellingPrice + selectedProtection.computedPrice)}
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
 
           <div className="mt-2 hidden lg:flex gap-3">
             <button 

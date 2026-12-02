@@ -61,6 +61,7 @@ import {
   FaEye,
   FaSpinner,
   FaStar,
+  FaShieldHalved,
 } from 'react-icons/fa6'
 
 const formatCourierRate = (value: number) =>
@@ -126,6 +127,8 @@ export default function AdminOrderDetailsPage() {
   const [loadingInvoiceMeta, setLoadingInvoiceMeta] = useState(false)
   const [generatingInvoice, setGeneratingInvoice] = useState(false)
   const [invoiceNotice, setInvoiceNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
+  const [policyNumbers, setPolicyNumbers] = useState<Record<string, string>>({})
+  const [savingProtectionItemId, setSavingProtectionItemId] = useState<string | null>(null)
   const [downloadingPdf, setDownloadingPdf] = useState(false)
   const [showInvoicePreview, setShowInvoicePreview] = useState(false)
   const [copiedContactField, setCopiedContactField] = useState<string | null>(null)
@@ -1242,6 +1245,103 @@ export default function AdminOrderDetailsPage() {
                           </>
                         )}
                       </div>
+
+                      {rawItem?.protectionPlanName && Number(rawItem.protectionPlanPrice || 0) > 0 && (
+                        <div className="mt-2.5 rounded-xl border border-teal-200/80 dark:border-zinc-700 bg-teal-50/60 dark:bg-zinc-800/70 p-3 space-y-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                            <span className="font-bold text-foreground flex items-center gap-1.5">
+                              <FaShieldHalved size={12} className="text-teal-600 dark:text-teal-400" />
+                              {rawItem.protectionPlanProvider || 'Onsitego'} {rawItem.protectionPlanName}
+                              {rawItem.protectionPlanTenure ? ` (${rawItem.protectionPlanTenure})` : ''}
+                              <span className="text-teal-700 dark:text-teal-300 font-extrabold">
+                                (+{formatINR(Number(rawItem.protectionPlanPrice))} × {displayQty})
+                              </span>
+                            </span>
+                            <span
+                              className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                                rawItem.protectionActivationStatus === 'ACTIVATED'
+                                  ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                                  : 'bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300'
+                              }`}
+                            >
+                              {rawItem.protectionActivationStatus || 'PENDING_ACTIVATION'}
+                            </span>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2">
+                            <input
+                              type="text"
+                              placeholder="Enter Onsitego Policy / Certificate #"
+                              value={
+                                policyNumbers[rawItem.id] ?? rawItem.protectionPolicyNumber ?? ''
+                              }
+                              onChange={(e) =>
+                                setPolicyNumbers((prev) => ({
+                                  ...prev,
+                                  [rawItem.id]: e.target.value,
+                                }))
+                              }
+                              className="flex-1 min-w-[200px] px-2.5 py-1.5 rounded-lg border border-border bg-background text-xs font-mono"
+                            />
+                            <button
+                              type="button"
+                              disabled={savingProtectionItemId === rawItem.id}
+                              onClick={async () => {
+                                setSavingProtectionItemId(rawItem.id)
+                                try {
+                                  const policyNum = (
+                                    policyNumbers[rawItem.id] ??
+                                    rawItem.protectionPolicyNumber ??
+                                    ''
+                                  ).trim()
+                                  const res = await apiClient.updateAdminOrderItemProtectionStatus(
+                                    order.id,
+                                    rawItem.id,
+                                    {
+                                      protectionActivationStatus: 'ACTIVATED',
+                                      protectionPolicyNumber: policyNum || null,
+                                    }
+                                  )
+                                  if (res.data?.data) {
+                                    setOrder(res.data.data)
+                                  } else {
+                                    setOrder((prev) =>
+                                      prev
+                                        ? {
+                                            ...prev,
+                                            orderItems: prev.orderItems.map((oi) =>
+                                              oi.id === rawItem.id
+                                                ? {
+                                                    ...oi,
+                                                    protectionActivationStatus: 'ACTIVATED',
+                                                    protectionPolicyNumber: policyNum || null,
+                                                  }
+                                                : oi
+                                            ),
+                                          }
+                                        : prev
+                                    )
+                                  }
+                                } catch (err: any) {
+                                  alert(
+                                    err?.response?.data?.message ||
+                                      'Failed to update protection policy status.'
+                                  )
+                                } finally {
+                                  setSavingProtectionItemId(null)
+                                }
+                              }}
+                              className="px-3 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold disabled:opacity-50"
+                            >
+                              {savingProtectionItemId === rawItem.id
+                                ? 'Saving...'
+                                : rawItem.protectionActivationStatus === 'ACTIVATED'
+                                  ? 'Update Policy #'
+                                  : 'Mark Policy Activated'}
+                            </button>
+                          </div>
+                        </div>
+                      )}
                     </div>
 
                     <div className="text-right shrink-0">

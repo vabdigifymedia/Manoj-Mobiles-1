@@ -16,6 +16,7 @@ type StoreContextType = {
   addToCart: (variantId: string, qty?: number, itemMeta?: Partial<CartItemResponseDTO>) => void
   removeFromCart: (variantId: string) => void
   updateQuantity: (variantId: string, delta: number) => void
+  updateCartProtectionPlan: (itemIdOrVariantId: string, protectionPlanId: string | null) => Promise<void>
   clearCart: () => Promise<void>
   showToast: (options: ToastOptions) => void
   fetchCart: () => Promise<void>
@@ -208,7 +209,11 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     if (guestItems.length > 0) {
       for (const item of guestItems) {
         try {
-          await apiClient.addToCart({ variantId: item.variantId, qty: item.qty })
+          await apiClient.addToCart({
+            variantId: item.variantId,
+            qty: item.qty,
+            ...(item.protectionPlanId ? { protectionPlanId: item.protectionPlanId } : {}),
+          })
         } catch (err) {
           // Ignore invalid guest item sync errors
         }
@@ -298,7 +303,11 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const addToCart = async (variantId: string, qty = 1, itemMeta?: Partial<CartItemResponseDTO>) => {
     if (isAuthenticated) {
       try {
-        await apiClient.addToCart({ variantId, qty })
+        await apiClient.addToCart({
+          variantId,
+          qty,
+          ...(itemMeta?.protectionPlanId ? { protectionPlanId: itemMeta.protectionPlanId } : {}),
+        })
         showToast({ message: 'Added to cart successfully', type: 'success' })
         await fetchCart()
       } catch (err: any) {
@@ -306,7 +315,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       }
     } else {
       const currentItems = getLocalGuestCart()
-      const existingIndex = currentItems.findIndex(i => i.variantId === variantId || i.id === variantId)
+      const requestedPlanId = itemMeta?.protectionPlanId || null
+      const existingIndex = currentItems.findIndex(
+        (i) => (i.variantId === variantId || i.id === variantId) && (i.protectionPlanId || null) === requestedPlanId
+      )
 
       let updatedItems = [...currentItems]
       if (existingIndex > -1) {
@@ -316,15 +328,17 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           showToast({ message: 'Maximum quantity reached (5)', type: 'error' })
           return
         }
+        const unitProtection = Number(existing.protectionPlanPrice || 0)
         updatedItems[existingIndex] = {
           ...existing,
           qty: newQty,
-          subtotal: existing.currentPrice * newQty
+          subtotal: (existing.currentPrice + unitProtection) * newQty,
         }
       } else {
         const price = itemMeta?.currentPrice || itemMeta?.priceAtAdd || 0
+        const unitProtection = Number(itemMeta?.protectionPlanPrice || 0)
         const newItem: CartItemResponseDTO = {
-          id: itemMeta?.id || variantId,
+          id: itemMeta?.id || (requestedPlanId ? `${variantId}::${requestedPlanId}` : variantId),
           variantId: variantId,
           variantName: itemMeta?.variantName || 'Standard Variant',
           productName: itemMeta?.productName || 'Smartphone',
@@ -333,9 +347,14 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           qty: qty,
           priceAtAdd: price,
           currentPrice: price,
-          subtotal: price * qty,
+          subtotal: (price + unitProtection) * qty,
           stockStatus: itemMeta?.stockStatus || 'IN_STOCK',
-          isAvailable: true
+          isAvailable: true,
+          protectionPlanId: requestedPlanId,
+          protectionPlanName: itemMeta?.protectionPlanName || null,
+          protectionPlanProvider: itemMeta?.protectionPlanProvider || null,
+          protectionPlanTenure: itemMeta?.protectionPlanTenure || null,
+          protectionPlanPrice: unitProtection > 0 ? unitProtection : null,
         }
         updatedItems.push(newItem)
       }
@@ -372,16 +391,58 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       const currentItems = getLocalGuestCart()
       const updated = currentItems.map(i => {
         if (i.variantId === item.variantId || i.id === item.id) {
+          const unitProtection = Number(i.protectionPlanPrice || 0)
           return {
             ...i,
             qty: newQty,
-            subtotal: i.currentPrice * newQty
+            subtotal: (i.currentPrice + unitProtection) * newQty
           }
         }
         return i
       })
       saveLocalGuestCart(updated)
       setCart(buildGuestCartResponse(updated))
+    }
+  }
+
+  const updateCartProtectionPlan = async (itemIdOrVariantId: string, protectionPlanId: string | null) => {
+    if (!cart) return
+    const item = cart.items.find(i => i.id === itemIdOrVariantId || i.variantId === itemIdOrVariantId)
+    if (!item) return
+
+    if (isAuthenticated) {
+      try {
+        await apiClient.updateCartItemProtectionPlan(item.id, protectionPlanId)
+        showToast({
+          message: protectionPlanId ? 'Protection plan updated' : 'Protection plan removed',
+          type: 'info',
+        })
+        await fetchCart()
+      } catch (err: any) {
+        showToast({
+          message: err?.response?.data?.message || 'Unable to update protection plan',
+          type: 'error',
+        })
+      }
+    } else {
+      const currentItems = getLocalGuestCart()
+      const updated = currentItems.map((i) => {
+        if (i.id === item.id || i.variantId === item.variantId) {
+          return {
+            ...i,
+            protectionPlanId,
+            protectionPlanName: protectionPlanId ? i.protectionPlanName : null,
+            protectionPlanProvider: protectionPlanId ? i.protectionPlanProvider : null,
+            protectionPlanTenure: protectionPlanId ? i.protectionPlanTenure : null,
+            protectionPlanPrice: protectionPlanId ? i.protectionPlanPrice : null,
+            subtotal: i.currentPrice * i.qty,
+          }
+        }
+        return i
+      })
+      saveLocalGuestCart(updated)
+      setCart(buildGuestCartResponse(updated))
+      showToast({ message: 'Protection plan removed', type: 'info' })
     }
   }
 
@@ -469,7 +530,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   }
 
   return (
-    <StoreContext.Provider value={{ cart, cartCount, cartTotal, addToCart, removeFromCart, updateQuantity, clearCart, showToast, fetchCart, wishlist, toggleWishlist, removeFromWishlist, compareItems, addToCompare, removeFromCompare, toggleCompare, isInCompare, clearCompare, storeSettings, hyperlocalEnabled: storeSettings?.hyperlocalEnabled === true, refreshStoreSettings }}>
+    <StoreContext.Provider value={{ cart, cartCount, cartTotal, addToCart, removeFromCart, updateQuantity, updateCartProtectionPlan, clearCart, showToast, fetchCart, wishlist, toggleWishlist, removeFromWishlist, compareItems, addToCompare, removeFromCompare, toggleCompare, isInCompare, clearCompare, storeSettings, hyperlocalEnabled: storeSettings?.hyperlocalEnabled === true, refreshStoreSettings }}>
       {children}
       
       {/* Toast UI - Fixed Top Right */}

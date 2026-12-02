@@ -8,7 +8,8 @@ import { fetchCatalogClient, type CatalogProduct } from '@/lib/productCatalog'
 import { parsePastedSpecsText, ALLOWED_GROUPS, ExtractedSpecItem } from '@/lib/specParser'
 import { saveProductDraft, getProductDraft, clearDraftForProduct, deleteProductDraft, getAllProductDrafts, ProductDraft, formatRelativeTime } from '@/lib/draftService'
 
-import { BankCardResponseDTO, CardDiscountType, CategoryResponseDTO, BrandResponseDTO, IconName, ProductCardDiscountInputDTO, ProductFeatureImage, ProductRequestDTO } from '@/lib/types'
+import { BankCardResponseDTO, CardDiscountType, CategoryResponseDTO, BrandResponseDTO, IconName, ProductCardDiscountInputDTO, ProductFeatureImage, ProductProtectionPlanInputDTO, ProductRequestDTO, ProtectionPlanResponseDTO, ProtectionPricingType } from '@/lib/types'
+import { computeProtectionPlanPrice } from '@/lib/protectionPlans'
 import { VariantTemplate, VariantTemplateField, getDefaultTemplateForCategory, generateVariantNameFromAttributes, CategoryProductConfig, PREDEFINED_VARIANT_TEMPLATES } from '@/lib/variantTemplates'
 import { FaBoxesStacked, FaTag as FaTagIcon } from 'react-icons/fa6'
 
@@ -358,6 +359,8 @@ export function ProductWizard({ productId }: { productId?: string }) {
   const [brands, setBrands] = useState<BrandResponseDTO[]>([])
   const [bankCards, setBankCards] = useState<BankCardResponseDTO[]>([])
   const [cardDiscounts, setCardDiscounts] = useState<ProductCardDiscountInputDTO[]>([])
+  const [protectionPlansCatalog, setProtectionPlansCatalog] = useState<ProtectionPlanResponseDTO[]>([])
+  const [productProtectionPlans, setProductProtectionPlans] = useState<ProductProtectionPlanInputDTO[]>([])
 
   // Determine if the current product brand is Apple
   const selectedBrand = brands.find(b => b.id === baseInfo.brandId)
@@ -446,19 +449,21 @@ export function ProductWizard({ productId }: { productId?: string }) {
   useEffect(() => {
     const fetchData = async () => {
       try {
-        const [catsRes, brandsRes, catalogProducts, vtRes, ccRes, cardsRes] = await Promise.all([
+        const [catsRes, brandsRes, catalogProducts, vtRes, ccRes, cardsRes, protRes] = await Promise.all([
           apiClient.getCategories(),
           apiClient.getBrands(0, 100),
           fetchCatalogClient().catch(() => [] as CatalogProduct[]),
           apiClient.getVariantTemplates().catch(() => ({ data: [] })),
           apiClient.getCategoryConfigs().catch(() => ({ data: {} })),
-          apiClient.getAdminBankCards().catch(() => ({ data: { data: [] as BankCardResponseDTO[] } }))
+          apiClient.getAdminBankCards().catch(() => ({ data: { data: [] as BankCardResponseDTO[] } })),
+          apiClient.getAdminProtectionPlans().catch(() => ({ data: { data: [] as ProtectionPlanResponseDTO[] } }))
         ])
         setCategories(catsRes.data.data)
         setBrands(brandsRes.data.data.content)
         if (vtRes.data?.length) setVariantTemplates(vtRes.data)
         setCategoryConfigs(ccRes.data || {})
         setBankCards(Array.isArray(cardsRes?.data?.data) ? cardsRes.data.data : [])
+        setProtectionPlansCatalog(Array.isArray(protRes?.data?.data) ? protRes.data.data : [])
 
         // Build existing DB SKU map
         const skuMap = new Map<string, { productId: string; variantId: string }>()
@@ -625,6 +630,20 @@ export function ProductWizard({ productId }: { productId?: string }) {
                 maxDiscountAmount: cd.maxDiscountAmount != null ? Number(cd.maxDiscountAmount) : null,
                 minOrderAmount: cd.minOrderAmount != null ? Number(cd.minOrderAmount) : null,
                 isActive: cd.isActive !== false,
+              }))
+            )
+          }
+
+          if (Array.isArray(p.protectionPlans) && p.protectionPlans.length > 0) {
+            setProductProtectionPlans(
+              p.protectionPlans.map((pp) => ({
+                protectionPlanId: pp.protectionPlanId,
+                variantId: pp.variantId || null,
+                pricingType: pp.pricingType || 'PERCENT',
+                priceValue: Number(pp.priceValue) || 0,
+                coPayNote: pp.coPayNote || null,
+                launchOfferBadge: pp.launchOfferBadge || null,
+                isActive: pp.isActive !== false,
               }))
             )
           }
@@ -1644,12 +1663,27 @@ const uploadFilesParallel = async (
           isActive: cd.isActive !== false,
         }))
 
+      const sanitizedProtectionPlansBase: ProductProtectionPlanInputDTO[] = productProtectionPlans
+        .filter((pp) => pp.protectionPlanId && Number(pp.priceValue) > 0)
+        .map((pp) => ({
+          protectionPlanId: pp.protectionPlanId,
+          variantId: pp.variantId || null,
+          pricingType: pp.pricingType,
+          priceValue: Number(pp.priceValue),
+          coPayNote: pp.coPayNote?.trim() || null,
+          launchOfferBadge: pp.launchOfferBadge?.trim() || null,
+          isActive: pp.isActive !== false,
+        }))
+
       const productPayload: ProductRequestDTO = {
         ...baseInfo,
         featureImageUrl: primaryFeatureUrl,
         featureImageUrls: featureUrls,
         featureImages: featureImages && featureImages.length > 0 ? featureImages : [],
         cardDiscounts: sanitizedCardDiscounts,
+        protectionPlans: sanitizedProtectionPlansBase.filter(
+          (pp) => !pp.variantId || !pp.variantId.startsWith('v')
+        ),
       }
 
       console.log('[Product Save] featureImages:', productPayload.featureImages)
@@ -1685,6 +1719,7 @@ const uploadFilesParallel = async (
       }
 
       // 3. Variants
+      const variantIdMap = new Map<string, string>()
       for (const v of variants) {
         const activeSku = v.sku?.trim() || generateAutoSku(v.variantName, v.color)
         let finalVariantId = v.id
@@ -1716,6 +1751,7 @@ const uploadFilesParallel = async (
             codAvailable: false
           })
         }
+        variantIdMap.set(v.id, finalVariantId)
 
         // 4. Specs (Applied globally to all variants + Feature Images + Variant Attributes persisted to backend database)
         const validSpecs = globalSpecs.filter(s => s.specKey?.trim() && s.specValue?.trim() && s.specGroup !== 'Feature Images' && s.specGroup !== 'Variant Attributes');
@@ -1751,6 +1787,14 @@ const uploadFilesParallel = async (
 
         if (sanitizedCardDiscounts.length > 0 || Boolean(productId)) {
           await apiClient.saveProductCardDiscounts(finalProductId, sanitizedCardDiscounts).catch(() => {})
+        }
+
+        const resolvedProtectionPlans = sanitizedProtectionPlansBase.map((pp) => ({
+          ...pp,
+          variantId: pp.variantId ? variantIdMap.get(pp.variantId) || pp.variantId : null,
+        }))
+        if (resolvedProtectionPlans.length > 0 || Boolean(productId)) {
+          await apiClient.saveProductProtectionPlans(finalProductId, resolvedProtectionPlans).catch(() => {})
         }
 
         const variantAttributesMap: Record<string, Record<string, any>> = {}
@@ -2797,6 +2841,308 @@ const uploadFilesParallel = async (
                                 Does not qualify at current min price / value
                               </span>
                             )}
+                          </div>
+                        )}
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Device Protection & Extended Warranty Plans (Onsitego) */}
+            <div className="rounded-2xl border border-border bg-muted/20 p-5 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <h4 className="text-sm font-black text-foreground flex items-center gap-2">
+                    <FaShieldHalved size={14} className="text-teal-600 dark:text-teal-400" />
+                    <span>Device Protection &amp; Extended Warranty Plans (Onsitego)</span>
+                    {productProtectionPlans.length > 0 && (
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-teal-100 text-teal-800 dark:bg-zinc-800 dark:text-zinc-200">
+                        {productProtectionPlans.length} attached
+                      </span>
+                    )}
+                  </h4>
+                  <p className="text-xs text-muted-foreground mt-0.5">
+                    Attach Percentage (%) rates or Fixed ₹ plans per product or override specifically per storage/variant (e.g. 256GB vs 1TB).
+                  </p>
+                </div>
+
+                {protectionPlansCatalog.length > 0 ? (
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const activePct = protectionPlansCatalog.filter(
+                          (p) => p.isActive && p.defaultPricingType === 'PERCENT'
+                        )
+                        if (activePct.length === 0) {
+                          toast.error('No active Percentage-based plans found in catalog.')
+                          return
+                        }
+                        setProductProtectionPlans((prev) => {
+                          const existingKeys = new Set(
+                            prev.map((r) => `${r.protectionPlanId}::${r.variantId || ''}`)
+                          )
+                          const additions = activePct
+                            .filter((p) => !existingKeys.has(`${p.id}::`))
+                            .map((p) => ({
+                              protectionPlanId: p.id,
+                              variantId: null,
+                              pricingType: p.defaultPricingType,
+                              priceValue: Number(p.defaultPriceValue),
+                              coPayNote: p.coPayInfo || null,
+                              launchOfferBadge: null,
+                              isActive: true,
+                            }))
+                          if (additions.length === 0) {
+                            toast.info('Standard % plans are already attached to this product.')
+                          }
+                          return [...prev, ...additions]
+                        })
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-border bg-background hover:bg-muted text-xs font-bold"
+                    >
+                      Apply Active % Plans
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const firstPlan =
+                          protectionPlansCatalog.find((p) => p.isActive) || protectionPlansCatalog[0]
+                        if (!firstPlan) return
+                        setProductProtectionPlans((prev) => [
+                          ...prev,
+                          {
+                            protectionPlanId: firstPlan.id,
+                            variantId: null,
+                            pricingType: firstPlan.defaultPricingType || 'PERCENT',
+                            priceValue: Number(firstPlan.defaultPriceValue) || 8,
+                            coPayNote: firstPlan.coPayInfo || null,
+                            launchOfferBadge: null,
+                            isActive: true,
+                          },
+                        ])
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white dark:bg-white dark:hover:bg-zinc-200 dark:text-zinc-950 text-xs font-bold"
+                    >
+                      <FaPlus size={11} /> Add Protection Plan
+                    </button>
+                  </div>
+                ) : (
+                  <Link
+                    href="/admin/protection-plans"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-border bg-background hover:bg-muted text-xs font-bold shrink-0"
+                  >
+                    <FaPlus size={11} /> Create Protection Plans First
+                  </Link>
+                )}
+              </div>
+
+              {productProtectionPlans.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-border bg-background/60 px-4 py-4 text-xs text-muted-foreground text-center">
+                  No device protection or extended warranty plans attached to this product yet.
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {productProtectionPlans.map((rule, idx) => {
+                    const matchedPlan = protectionPlansCatalog.find(
+                      (p) => p.id === rule.protectionPlanId
+                    )
+                    const scopedVariant = rule.variantId
+                      ? variants.find((v) => v.id === rule.variantId)
+                      : null
+                    const samplePrice = scopedVariant
+                      ? Number(scopedVariant.sellingPrice) || 0
+                      : variants.length > 0
+                        ? Math.min(
+                            ...variants.map((v) => Number(v.sellingPrice) || 0).filter((p) => p > 0)
+                          )
+                        : 0
+                    const computedAddOn =
+                      samplePrice > 0 || rule.pricingType === 'FLAT'
+                        ? computeProtectionPlanPrice(samplePrice, rule)
+                        : 0
+
+                    return (
+                      <div
+                        key={`${rule.protectionPlanId}-${rule.variantId || 'all'}-${idx}`}
+                        className="rounded-xl border border-border bg-background p-3.5 space-y-3"
+                      >
+                        <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+                          <div className="md:col-span-4">
+                            <label className="block text-[11px] font-bold text-muted-foreground mb-1">
+                              Protection Plan
+                            </label>
+                            <select
+                              value={rule.protectionPlanId}
+                              onChange={(e) => {
+                                const nextPlanId = e.target.value
+                                const chosen = protectionPlansCatalog.find((p) => p.id === nextPlanId)
+                                setProductProtectionPlans((prev) =>
+                                  prev.map((item, i) =>
+                                    i === idx
+                                      ? {
+                                          ...item,
+                                          protectionPlanId: nextPlanId,
+                                          pricingType: chosen?.defaultPricingType || item.pricingType,
+                                          priceValue: chosen
+                                            ? Number(chosen.defaultPriceValue)
+                                            : item.priceValue,
+                                          coPayNote: chosen?.coPayInfo ?? item.coPayNote,
+                                        }
+                                      : item
+                                  )
+                                )
+                              }}
+                              className="w-full px-3 py-2 rounded-lg border border-border bg-background text-xs font-semibold"
+                            >
+                              {protectionPlansCatalog.map((p) => (
+                                <option key={p.id} value={p.id}>
+                                  {p.name} ({p.tenureLabel})
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+
+                          <div className="md:col-span-3">
+                            <label className="block text-[11px] font-bold text-muted-foreground mb-1">
+                              Applies To Variant
+                            </label>
+                            <select
+                              value={rule.variantId || ''}
+                              onChange={(e) => {
+                                const val = e.target.value || null
+                                setProductProtectionPlans((prev) =>
+                                  prev.map((item, i) => (i === idx ? { ...item, variantId: val } : item))
+                                )
+                              }}
+                              className="w-full px-2.5 py-2 rounded-lg border border-border bg-background text-xs font-semibold"
+                            >
+                              <option value="">All Variants (Product-wide)</option>
+                              {variants.map((v) => (
+                                <option key={v.id} value={v.id}>
+                                  {v.variantName}
+                                  {v.color ? ` · ${v.color}` : ''} (₹{v.sellingPrice})
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+
+                          <div className="md:col-span-2">
+                            <label className="block text-[11px] font-bold text-muted-foreground mb-1">
+                              Pricing Mode
+                            </label>
+                            <select
+                              value={rule.pricingType}
+                              onChange={(e) => {
+                                const nextType = e.target.value as ProtectionPricingType
+                                setProductProtectionPlans((prev) =>
+                                  prev.map((item, i) =>
+                                    i === idx ? { ...item, pricingType: nextType } : item
+                                  )
+                                )
+                              }}
+                              className="w-full px-2.5 py-2 rounded-lg border border-border bg-background text-xs font-semibold"
+                            >
+                              <option value="PERCENT">Percent (%)</option>
+                              <option value="FLAT">Flat ₹</option>
+                            </select>
+                          </div>
+
+                          <div className="md:col-span-2">
+                            <label className="block text-[11px] font-bold text-muted-foreground mb-1">
+                              {rule.pricingType === 'PERCENT' ? 'Rate (%)' : 'Flat Price (₹)'}
+                            </label>
+                            <input
+                              type="number"
+                              step="0.01"
+                              min={0}
+                              value={rule.priceValue}
+                              onChange={(e) => {
+                                const val = Number(e.target.value)
+                                setProductProtectionPlans((prev) =>
+                                  prev.map((item, i) => (i === idx ? { ...item, priceValue: val } : item))
+                                )
+                              }}
+                              className="w-full px-2.5 py-2 rounded-lg border border-border bg-background text-xs font-semibold"
+                            />
+                          </div>
+
+                          <div className="md:col-span-1 flex items-center justify-end gap-1.5">
+                            <input
+                              type="checkbox"
+                              checked={rule.isActive !== false}
+                              title="Active"
+                              onChange={(e) => {
+                                const checked = e.target.checked
+                                setProductProtectionPlans((prev) =>
+                                  prev.map((item, i) => (i === idx ? { ...item, isActive: checked } : item))
+                                )
+                              }}
+                            />
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setProductProtectionPlans((prev) => prev.filter((_, i) => i !== idx))
+                              }
+                              className="p-2 rounded-lg text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40"
+                              title="Remove protection plan"
+                            >
+                              <FaTrashCan size={13} />
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                          <div>
+                            <label className="block text-[10px] font-bold text-muted-foreground mb-1">
+                              Co-Pay Override Note (Optional)
+                            </label>
+                            <input
+                              type="text"
+                              value={rule.coPayNote || ''}
+                              onChange={(e) => {
+                                const val = e.target.value
+                                setProductProtectionPlans((prev) =>
+                                  prev.map((item, i) => (i === idx ? { ...item, coPayNote: val } : item))
+                                )
+                              }}
+                              placeholder={matchedPlan?.coPayInfo || 'e.g. Nil / Co-pay ₹8,499'}
+                              className="w-full px-2.5 py-1.5 rounded-lg border border-border bg-background text-xs"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[10px] font-bold text-muted-foreground mb-1">
+                              Launch Offer Badge (Optional)
+                            </label>
+                            <input
+                              type="text"
+                              value={rule.launchOfferBadge || ''}
+                              onChange={(e) => {
+                                const val = e.target.value
+                                setProductProtectionPlans((prev) =>
+                                  prev.map((item, i) =>
+                                    i === idx ? { ...item, launchOfferBadge: val } : item
+                                  )
+                                )
+                              }}
+                              placeholder="e.g. Free EW Worth ₹9,999"
+                              className="w-full px-2.5 py-1.5 rounded-lg border border-border bg-background text-xs"
+                            />
+                          </div>
+                        </div>
+
+                        {(computedAddOn > 0 || samplePrice > 0) && (
+                          <div className="text-[11px] font-semibold flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-border/60 text-muted-foreground">
+                            <span>
+                              {scopedVariant
+                                ? `For ${scopedVariant.variantName} (₹${samplePrice.toLocaleString('en-IN')})`
+                                : `Preview at ₹${samplePrice.toLocaleString('en-IN')}`}
+                            </span>
+                            <span className="text-teal-700 dark:text-teal-400">
+                              Customer Add-On Price: <strong>+₹{computedAddOn.toLocaleString('en-IN')}</strong>
+                            </span>
                           </div>
                         )}
                       </div>

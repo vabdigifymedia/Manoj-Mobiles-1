@@ -76,6 +76,7 @@ export interface ProductRequestDTO {
   featureImageUrl?: string
   featureImageUrls?: string[]
   cardDiscounts?: ProductCardDiscountInputDTO[]
+  protectionPlans?: ProductProtectionPlanInputDTO[]
 }
 
 export interface ProductResponseDTO {
@@ -102,6 +103,7 @@ export interface ProductResponseDTO {
   featureImageUrl?: string
   featureImageUrls?: string[]
   cardDiscounts?: ProductCardDiscountDTO[]
+  protectionPlans?: ProductProtectionPlanDTO[]
 }
 
 export interface ProductListResponseDTO {
@@ -582,6 +584,13 @@ export interface OrderItemResponseDTO {
   qty: number
   price: number
   subtotal: number
+  protectionPlanId?: string | null
+  protectionPlanName?: string | null
+  protectionPlanProvider?: string | null
+  protectionPlanTenure?: string | null
+  protectionPlanPrice?: number | null
+  protectionPolicyNumber?: string | null
+  protectionActivationStatus?: ProtectionActivationStatus | string | null
 }
 
 // --- Dashboard ---
@@ -638,6 +647,7 @@ export interface PageResponse<T> {
 export interface AddToCartRequestDTO {
   variantId: string
   qty: number
+  protectionPlanId?: string | null
 }
 
 export interface CartItemResponseDTO {
@@ -653,6 +663,11 @@ export interface CartItemResponseDTO {
   subtotal: number
   stockStatus: string
   isAvailable: boolean
+  protectionPlanId?: string | null
+  protectionPlanName?: string | null
+  protectionPlanProvider?: string | null
+  protectionPlanTenure?: string | null
+  protectionPlanPrice?: number | null
 }
 
 export interface CartResponseDTO {
@@ -1314,5 +1329,82 @@ export interface BackendOrderInvoiceDTO {
   }> | null
   isInterstate?: boolean
 }
+
+// --- Onsitego Device Protection & Extended Warranty Plans ---
+export type ProtectionPlanType =
+  | 'SCREEN_PROTECTION'
+  | 'SPILLS_AND_DROPS'
+  | 'EXTENDED_WARRANTY'
+  | 'TOTAL_PROTECTION'
+
+export type ProtectionPricingType = 'FLAT' | 'PERCENT'
+export type ProtectionActivationStatus = 'NONE' | 'PENDING_ACTIVATION' | 'ACTIVATED'
+
+export interface ProtectionPlanResponseDTO {
+  id: string
+  name: string
+  providerName: string
+  providerLogoUrl?: string | null
+  planType: ProtectionPlanType
+  tenureLabel: string
+  tenureMonths: number
+  coverageSummary?: string | null
+  coPayInfo?: string | null
+  defaultPricingType: ProtectionPricingType
+  defaultPriceValue: number
+  displayOrder: number
+  isActive: boolean
+  createdAt?: string
+  updatedAt?: string
+}
+
+export interface CreateProtectionPlanRequestDTO {
+  name: string
+  providerName: string
+  providerLogoUrl?: string | null
+  planType: ProtectionPlanType
+  tenureLabel: string
+  tenureMonths: number
+  coverageSummary?: string | null
+  coPayInfo?: string | null
+  defaultPricingType: ProtectionPricingType
+  defaultPriceValue: number
+  displayOrder?: number
+  isActive?: boolean
+}
+
+export type UpdateProtectionPlanRequestDTO = Partial<CreateProtectionPlanRequestDTO>
+
+export interface ProductProtectionPlanDTO {
+  id?: string
+  productId?: string
+  variantId?: string | null
+  protectionPlanId: string
+  name?: string
+  planName?: string
+  providerName?: string
+  providerLogoUrl?: string | null
+  planType?: ProtectionPlanType
+  tenureLabel?: string
+  tenureMonths?: number
+  coverageSummary?: string | null
+  coPayInfo?: string | null
+  pricingType: ProtectionPricingType
+  priceValue: number
+  coPayNote?: string | null
+  launchOfferBadge?: string | null
+  isActive: boolean
+}
+
+export interface ProductProtectionPlanInputDTO {
+  protectionPlanId: string
+  variantId?: string | null
+  pricingType: ProtectionPricingType
+  priceValue: number
+  coPayNote?: string | null
+  launchOfferBadge?: string | null
+  isActive?: boolean
+}
+
 
 

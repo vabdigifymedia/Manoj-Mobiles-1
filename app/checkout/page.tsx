@@ -244,14 +244,15 @@ export default function CheckoutPage() {
     let cancelled = false
     setLoadingCardOffers(true)
     const offerInputs = cartItems.map((item) => {
-      const lineTotal = item.subtotal || item.currentPrice * item.qty
+      // Calculate Card Discounts strictly on device price (excluding protection plan add-ons)
+      const deviceLineTotal = item.currentPrice * item.qty
       const maybeProductId = (item as { productId?: string }).productId
       return {
         variantId: item.variantId,
         ...(maybeProductId ? { productId: maybeProductId } : {}),
         qty: item.qty,
-        lineTotal,
-        subtotal: lineTotal,
+        lineTotal: deviceLineTotal,
+        subtotal: deviceLineTotal,
       }
     })
 
@@ -1291,9 +1292,19 @@ export default function CheckoutPage() {
                           {item.variantName} x {item.qty}
                         </p>
                         <p className="text-sm font-black">
-                          {formatINR(item.subtotal || item.currentPrice * item.qty)}
+                          {formatINR(item.subtotal || (item.currentPrice + Number(item.protectionPlanPrice || 0)) * item.qty)}
                         </p>
                       </div>
+                      {item.protectionPlanName && Number(item.protectionPlanPrice || 0) > 0 && (
+                        <p className="mt-1 text-[11px] font-semibold text-teal-600 dark:text-teal-400 flex items-center gap-1">
+                          <FaShieldHalved size={10} />
+                          <span>
+                            {item.protectionPlanProvider || 'Onsitego'} {item.protectionPlanName}
+                            {item.protectionPlanTenure ? ` (${item.protectionPlanTenure})` : ''} (+
+                            {formatINR(Number(item.protectionPlanPrice) * item.qty)})
+                          </span>
+                        </p>
+                      )}
                     </div>
                   </div>
                 )

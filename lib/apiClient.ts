@@ -509,6 +509,12 @@ export const apiClient = {
   updateCartItem: (itemId: string, qty: number) =>
     axiosInstance.put<ApiResponse<import('./types').CartResponseDTO>>(`/api/user/cart/items/${itemId}`, { qty }),
 
+  updateCartItemProtectionPlan: (itemId: string, protectionPlanId: string | null) =>
+    axiosInstance.patch<ApiResponse<import('./types').CartResponseDTO>>(
+      `/api/user/cart/items/${itemId}/protection-plan`,
+      { protectionPlanId }
+    ),
+
   removeFromCart: (itemId: string) =>
     axiosInstance.delete<ApiResponse<import('./types').CartResponseDTO>>(`/api/user/cart/items/${itemId}`),
 
@@ -1104,6 +1110,44 @@ export const apiClient = {
 
   updateAdminInvoiceSettings: (dto: Partial<import('./types').InvoiceSettingsDTO>) =>
     axiosInstance.put<ApiResponse<import('./types').InvoiceSettingsDTO>>('/api/admin/invoice-settings', dto),
+
+  // --- Onsitego Protection Plans & Extended Warranty ---
+  getAdminProtectionPlans: () =>
+    axiosInstance.get<ApiResponse<import('./types').ProtectionPlanResponseDTO[]>>('/api/admin/protection-plans'),
+
+  createAdminProtectionPlan: (dto: import('./types').CreateProtectionPlanRequestDTO) =>
+    axiosInstance.post<ApiResponse<import('./types').ProtectionPlanResponseDTO>>('/api/admin/protection-plans', dto),
+
+  updateAdminProtectionPlan: (id: string, dto: import('./types').UpdateProtectionPlanRequestDTO) =>
+    axiosInstance.put<ApiResponse<import('./types').ProtectionPlanResponseDTO>>(`/api/admin/protection-plans/${id}`, dto),
+
+  toggleAdminProtectionPlanStatus: (id: string) =>
+    axiosInstance.patch<ApiResponse<import('./types').ProtectionPlanResponseDTO>>(`/api/admin/protection-plans/${id}/toggle-status`),
+
+  deleteAdminProtectionPlan: (id: string) =>
+    axiosInstance.delete<ApiResponse<void>>(`/api/admin/protection-plans/${id}`),
+
+  saveProductProtectionPlans: (
+    productId: string,
+    protectionPlans: import('./types').ProductProtectionPlanInputDTO[]
+  ) =>
+    axiosInstance.put<ApiResponse<import('./types').ProductProtectionPlanDTO[]>>(
+      `/api/products/${productId}/protection-plans`,
+      { protectionPlans }
+    ),
+
+  updateAdminOrderItemProtectionStatus: (
+    orderId: string,
+    itemId: string,
+    dto: {
+      protectionActivationStatus: import('./types').ProtectionActivationStatus
+      protectionPolicyNumber?: string | null
+    }
+  ) =>
+    axiosInstance.patch<ApiResponse<import('./types').OrderResponseDTO>>(
+      `/api/admin/orders/${encodeURIComponent(orderId)}/items/${encodeURIComponent(itemId)}/protection-status`,
+      dto
+    ),
 }
 
 // ===========================

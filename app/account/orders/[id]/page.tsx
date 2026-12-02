@@ -541,6 +541,31 @@ export default function OrderDetailsPage() {
                         )}
                       </div>
                       <p className="text-sm text-muted-foreground mt-1">Variant: {item.variantName}</p>
+                      {item.protectionPlanName && Number(item.protectionPlanPrice || 0) > 0 && (
+                        <div className="mt-2 inline-flex flex-wrap items-center gap-2 rounded-xl border border-teal-200 dark:border-zinc-700 bg-teal-50/70 dark:bg-zinc-800/70 px-3 py-1.5 text-xs">
+                          <FaShieldHalved size={12} className="text-teal-600 dark:text-teal-400" />
+                          <span className="font-bold text-foreground">
+                            {item.protectionPlanProvider || 'Onsitego'} {item.protectionPlanName}
+                            {item.protectionPlanTenure ? ` (${item.protectionPlanTenure})` : ''}
+                          </span>
+                          <span className="font-extrabold text-teal-700 dark:text-teal-300">
+                            +{formatINR(Number(item.protectionPlanPrice))} / unit
+                          </span>
+                          <span
+                            className={`rounded-md px-2 py-0.5 text-[10px] font-bold uppercase ${
+                              item.protectionActivationStatus === 'ACTIVATED'
+                                ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                                : 'bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300'
+                            }`}
+                          >
+                            {item.protectionActivationStatus === 'ACTIVATED'
+                              ? item.protectionPolicyNumber
+                                ? `Active · Policy #${item.protectionPolicyNumber}`
+                                : 'Policy Active'
+                              : 'Activation Pending'}
+                          </span>
+                        </div>
+                      )}
                     </div>
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div className="text-sm font-semibold text-muted-foreground">Qty: {item.qty}</div>
