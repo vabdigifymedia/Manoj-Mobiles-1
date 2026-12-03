@@ -9,7 +9,7 @@ import { parsePastedSpecsText, ALLOWED_GROUPS, ExtractedSpecItem } from '@/lib/s
 import { saveProductDraft, getProductDraft, clearDraftForProduct, deleteProductDraft, getAllProductDrafts, ProductDraft, formatRelativeTime } from '@/lib/draftService'
 
 import { BankCardResponseDTO, CardDiscountType, CategoryResponseDTO, BrandResponseDTO, IconName, ProductCardDiscountInputDTO, ProductFeatureImage, ProductProtectionPlanInputDTO, ProductRequestDTO, ProtectionPlanResponseDTO, ProtectionPricingType } from '@/lib/types'
-import { computeProtectionPlanPrice } from '@/lib/protectionPlans'
+import { ProductOffersStep } from './product-offers-step'
 import { VariantTemplate, VariantTemplateField, getDefaultTemplateForCategory, generateVariantNameFromAttributes, CategoryProductConfig, PREDEFINED_VARIANT_TEMPLATES } from '@/lib/variantTemplates'
 import { FaBoxesStacked, FaTag as FaTagIcon } from 'react-icons/fa6'
 
@@ -361,6 +361,7 @@ export function ProductWizard({ productId }: { productId?: string }) {
   const [cardDiscounts, setCardDiscounts] = useState<ProductCardDiscountInputDTO[]>([])
   const [protectionPlansCatalog, setProtectionPlansCatalog] = useState<ProtectionPlanResponseDTO[]>([])
   const [productProtectionPlans, setProductProtectionPlans] = useState<ProductProtectionPlanInputDTO[]>([])
+  const [savingOffersOnly, setSavingOffersOnly] = useState(false)
 
   // Determine if the current product brand is Apple
   const selectedBrand = brands.find(b => b.id === baseInfo.brandId)
@@ -647,6 +648,9 @@ export function ProductWizard({ productId }: { productId?: string }) {
               }))
             )
           }
+
+          // Unlock all steps when editing an existing product so Admin can jump directly to Offers & Plans
+          setHighestStepReached(6)
         } catch (err: any) {
           console.error('Failed to load product details', err)
           const status = err?.response?.status
@@ -1635,6 +1639,64 @@ const uploadFilesParallel = async (
     }));
   }
 
+  const buildSanitizedCardDiscounts = (): ProductCardDiscountInputDTO[] =>
+    cardDiscounts
+      .filter((cd) => cd.bankCardId && Number(cd.discountValue) > 0)
+      .map((cd) => ({
+        bankCardId: cd.bankCardId,
+        discountType: cd.discountType,
+        discountValue: Number(cd.discountValue),
+        maxDiscountAmount:
+          cd.discountType === 'PERCENT' && cd.maxDiscountAmount && Number(cd.maxDiscountAmount) > 0
+            ? Number(cd.maxDiscountAmount)
+            : null,
+        minOrderAmount:
+          cd.minOrderAmount && Number(cd.minOrderAmount) > 0 ? Number(cd.minOrderAmount) : null,
+        isActive: cd.isActive !== false,
+      }))
+
+  const buildSanitizedProtectionPlans = (
+    variantIdMap?: Map<string, string>
+  ): ProductProtectionPlanInputDTO[] =>
+    productProtectionPlans
+      .filter((pp) => pp.protectionPlanId && Number(pp.priceValue) > 0)
+      .map((pp) => ({
+        protectionPlanId: pp.protectionPlanId,
+        variantId: pp.variantId ? variantIdMap?.get(pp.variantId) || pp.variantId : null,
+        pricingType: pp.pricingType,
+        priceValue: Number(pp.priceValue),
+        coPayNote: pp.coPayNote?.trim() || null,
+        launchOfferBadge: pp.launchOfferBadge?.trim() || null,
+        isActive: pp.isActive !== false,
+      }))
+
+  const handleSaveOffersOnly = async () => {
+    if (!productId) {
+      await handlePublish()
+      return
+    }
+    const sanitizedPlans = buildSanitizedProtectionPlans()
+    if (sanitizedPlans.some((p) => p.variantId && p.variantId.startsWith('v'))) {
+      toast.info('New variants detected — saving full product so new variants get persisted first.')
+      await handlePublish()
+      return
+    }
+
+    setSavingOffersOnly(true)
+    try {
+      const sanitizedCards = buildSanitizedCardDiscounts()
+      await Promise.all([
+        apiClient.saveProductCardDiscounts(productId, sanitizedCards),
+        apiClient.saveProductProtectionPlans(productId, sanitizedPlans),
+      ])
+      toast.success('Offers & protection plans saved to this product!')
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || 'Failed to save offers & protection plans.')
+    } finally {
+      setSavingOffersOnly(false)
+    }
+  }
+
   // Publish Product with Atomic Rollback & Draft Cleanup Protection
   const handlePublish = async () => {
     if (!validateAllForPublish()) return
@@ -1648,32 +1710,8 @@ const uploadFilesParallel = async (
       const featureUrls = featureImages.map(f => f.url).filter(Boolean)
       const primaryFeatureUrl = featureUrls[0] || ''
 
-      const sanitizedCardDiscounts: ProductCardDiscountInputDTO[] = cardDiscounts
-        .filter((cd) => cd.bankCardId && Number(cd.discountValue) > 0)
-        .map((cd) => ({
-          bankCardId: cd.bankCardId,
-          discountType: cd.discountType,
-          discountValue: Number(cd.discountValue),
-          maxDiscountAmount:
-            cd.discountType === 'PERCENT' && cd.maxDiscountAmount && Number(cd.maxDiscountAmount) > 0
-              ? Number(cd.maxDiscountAmount)
-              : null,
-          minOrderAmount:
-            cd.minOrderAmount && Number(cd.minOrderAmount) > 0 ? Number(cd.minOrderAmount) : null,
-          isActive: cd.isActive !== false,
-        }))
-
-      const sanitizedProtectionPlansBase: ProductProtectionPlanInputDTO[] = productProtectionPlans
-        .filter((pp) => pp.protectionPlanId && Number(pp.priceValue) > 0)
-        .map((pp) => ({
-          protectionPlanId: pp.protectionPlanId,
-          variantId: pp.variantId || null,
-          pricingType: pp.pricingType,
-          priceValue: Number(pp.priceValue),
-          coPayNote: pp.coPayNote?.trim() || null,
-          launchOfferBadge: pp.launchOfferBadge?.trim() || null,
-          isActive: pp.isActive !== false,
-        }))
+      const sanitizedCardDiscounts = buildSanitizedCardDiscounts()
+      const sanitizedProtectionPlansBase = buildSanitizedProtectionPlans()
 
       const productPayload: ProductRequestDTO = {
         ...baseInfo,
@@ -1789,10 +1827,7 @@ const uploadFilesParallel = async (
           await apiClient.saveProductCardDiscounts(finalProductId, sanitizedCardDiscounts).catch(() => {})
         }
 
-        const resolvedProtectionPlans = sanitizedProtectionPlansBase.map((pp) => ({
-          ...pp,
-          variantId: pp.variantId ? variantIdMap.get(pp.variantId) || pp.variantId : null,
-        }))
+        const resolvedProtectionPlans = buildSanitizedProtectionPlans(variantIdMap)
         if (resolvedProtectionPlans.length > 0 || Boolean(productId)) {
           await apiClient.saveProductProtectionPlans(finalProductId, resolvedProtectionPlans).catch(() => {})
         }
@@ -1934,11 +1969,12 @@ const uploadFilesParallel = async (
 
       <div className="flex justify-between border-b border-border mb-8 overflow-x-auto pb-4">
         {[
-          { step: 1, label: 'Base FaCircleInfo', icon: FaCircleInfo },
+          { step: 1, label: 'Base Info', icon: FaCircleInfo },
           { step: 2, label: 'Highlights', icon: FaStar },
           { step: 3, label: 'Variants', icon: FaBox },
           { step: 4, label: 'Specs', icon: FaGear },
-          { step: 5, label: 'Images', icon: FaImage }
+          { step: 5, label: 'Images', icon: FaImage },
+          { step: 6, label: 'Offers & Plans', icon: FaTagIcon },
         ].map(({ step, label, icon: Icon }) => (
           <button
             key={step}
@@ -2564,593 +2600,6 @@ const uploadFilesParallel = async (
                 </div>
               )
             })()}
-
-            {/* Bank & Card Instant Discounts */}
-            <div className="rounded-2xl border border-border bg-muted/20 p-5 space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div>
-                  <h4 className="text-sm font-black text-foreground flex items-center gap-2">
-                    <FaCreditCard size={14} className="text-blue-600 dark:text-white" />
-                    <span>Bank &amp; Card Instant Discounts</span>
-                    {cardDiscounts.length > 0 && (
-                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-blue-700 dark:bg-zinc-800 dark:text-zinc-200">
-                        {cardDiscounts.length} configured
-                      </span>
-                    )}
-                  </h4>
-                  <p className="text-xs text-muted-foreground mt-0.5">
-                    Choose which Bank Cards offer an instant discount on this product (Flat ₹ or Percent %). Applying a card discount locks Pine Labs checkout to Cards only.
-                  </p>
-                </div>
-
-                {bankCards.length > 0 ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const usedIds = new Set(cardDiscounts.map((c) => c.bankCardId))
-                      const nextCard = bankCards.find((c) => c.isActive && !usedIds.has(c.id)) || bankCards.find((c) => !usedIds.has(c.id))
-                      if (!nextCard) {
-                        toast.error('All available bank cards are already added to this product.')
-                        return
-                      }
-                      setCardDiscounts((prev) => [
-                        ...prev,
-                        {
-                          bankCardId: nextCard.id,
-                          discountType: 'FLAT',
-                          discountValue: 1000,
-                          maxDiscountAmount: null,
-                          minOrderAmount: null,
-                          isActive: true,
-                        },
-                      ])
-                    }}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white dark:bg-white dark:hover:bg-zinc-200 dark:text-zinc-950 text-xs font-bold shrink-0"
-                  >
-                    <FaPlus size={11} /> Add Card Discount
-                  </button>
-                ) : (
-                  <Link
-                    href="/admin/cards"
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-border bg-background hover:bg-muted text-xs font-bold shrink-0"
-                  >
-                    <FaPlus size={11} /> Create Bank Cards First
-                  </Link>
-                )}
-              </div>
-
-              {cardDiscounts.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-border bg-background/60 px-4 py-4 text-xs text-muted-foreground text-center">
-                  No card-specific discount rules attached to this product yet.
-                </div>
-              ) : (
-                <div className="space-y-3">
-                  {cardDiscounts.map((rule, idx) => {
-                    const matchedCard = bankCards.find((c) => c.id === rule.bankCardId)
-                    const otherUsedIds = new Set(
-                      cardDiscounts.filter((_, i) => i !== idx).map((c) => c.bankCardId)
-                    )
-                    const minVariantPrice =
-                      variants.length > 0
-                        ? Math.min(...variants.map((v) => Number(v.sellingPrice) || 0).filter((p) => p > 0))
-                        : 0
-                    let sampleSavings = 0
-                    if (minVariantPrice > 0 && Number(rule.discountValue) > 0) {
-                      const meetsMin = !rule.minOrderAmount || minVariantPrice >= Number(rule.minOrderAmount)
-                      if (meetsMin) {
-                        if (rule.discountType === 'FLAT') {
-                          sampleSavings = Math.min(minVariantPrice, Number(rule.discountValue))
-                        } else {
-                          const rawPct = Math.round((minVariantPrice * Number(rule.discountValue)) / 100)
-                          sampleSavings =
-                            rule.maxDiscountAmount && Number(rule.maxDiscountAmount) > 0
-                              ? Math.min(rawPct, Number(rule.maxDiscountAmount))
-                              : rawPct
-                          sampleSavings = Math.min(minVariantPrice, sampleSavings)
-                        }
-                      }
-                    }
-
-                    return (
-                      <div
-                        key={`${rule.bankCardId}-${idx}`}
-                        className="rounded-xl border border-border bg-background p-3.5 space-y-3"
-                      >
-                        <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
-                          <div className="md:col-span-4">
-                            <label className="block text-[11px] font-bold text-muted-foreground mb-1">
-                              Bank Card
-                            </label>
-                            <div className="flex items-center gap-2">
-                              {matchedCard?.imageUrl && (
-                                <img
-                                  src={matchedCard.imageUrl}
-                                  alt={matchedCard.name}
-                                  className="w-10 h-7 object-contain rounded-md border border-border bg-white p-0.5 shrink-0"
-                                />
-                              )}
-                              <select
-                                value={rule.bankCardId}
-                                onChange={(e) => {
-                                  const nextId = e.target.value
-                                  setCardDiscounts((prev) =>
-                                    prev.map((item, i) => (i === idx ? { ...item, bankCardId: nextId } : item))
-                                  )
-                                }}
-                                className="w-full px-3 py-2 rounded-lg border border-border bg-background text-xs font-semibold"
-                              >
-                                {bankCards
-                                  .filter((c) => !otherUsedIds.has(c.id))
-                                  .map((c) => (
-                                    <option key={c.id} value={c.id}>
-                                      {c.name} ({c.cardType})
-                                    </option>
-                                  ))}
-                              </select>
-                            </div>
-                          </div>
-
-                          <div className="md:col-span-2">
-                            <label className="block text-[11px] font-bold text-muted-foreground mb-1">
-                              Type
-                            </label>
-                            <select
-                              value={rule.discountType}
-                              onChange={(e) => {
-                                const dtype = e.target.value as CardDiscountType
-                                setCardDiscounts((prev) =>
-                                  prev.map((item, i) =>
-                                    i === idx
-                                      ? {
-                                          ...item,
-                                          discountType: dtype,
-                                          maxDiscountAmount: dtype === 'FLAT' ? null : item.maxDiscountAmount,
-                                        }
-                                      : item
-                                  )
-                                )
-                              }}
-                              className="w-full px-2.5 py-2 rounded-lg border border-border bg-background text-xs font-semibold"
-                            >
-                              <option value="FLAT">Flat ₹</option>
-                              <option value="PERCENT">Percent %</option>
-                            </select>
-                          </div>
-
-                          <div className="md:col-span-2">
-                            <label className="block text-[11px] font-bold text-muted-foreground mb-1">
-                              {rule.discountType === 'FLAT' ? 'Discount (₹)' : 'Discount (%)'}
-                            </label>
-                            <input
-                              type="number"
-                              min={0}
-                              max={rule.discountType === 'PERCENT' ? 100 : undefined}
-                              value={rule.discountValue}
-                              onChange={(e) => {
-                                const val = Number(e.target.value)
-                                setCardDiscounts((prev) =>
-                                  prev.map((item, i) => (i === idx ? { ...item, discountValue: val } : item))
-                                )
-                              }}
-                              className="w-full px-2.5 py-2 rounded-lg border border-border bg-background text-xs font-semibold"
-                            />
-                          </div>
-
-                          <div className="md:col-span-2">
-                            <label className="block text-[11px] font-bold text-muted-foreground mb-1">
-                              {rule.discountType === 'PERCENT' ? 'Max Cap (₹)' : 'Min Price (₹)'}
-                            </label>
-                            {rule.discountType === 'PERCENT' ? (
-                              <input
-                                type="number"
-                                min={0}
-                                placeholder="No cap"
-                                value={rule.maxDiscountAmount ?? ''}
-                                onChange={(e) => {
-                                  const val = e.target.value ? Number(e.target.value) : null
-                                  setCardDiscounts((prev) =>
-                                    prev.map((item, i) =>
-                                      i === idx ? { ...item, maxDiscountAmount: val } : item
-                                    )
-                                  )
-                                }}
-                                className="w-full px-2.5 py-2 rounded-lg border border-border bg-background text-xs"
-                              />
-                            ) : (
-                              <input
-                                type="number"
-                                min={0}
-                                placeholder="Any"
-                                value={rule.minOrderAmount ?? ''}
-                                onChange={(e) => {
-                                  const val = e.target.value ? Number(e.target.value) : null
-                                  setCardDiscounts((prev) =>
-                                    prev.map((item, i) =>
-                                      i === idx ? { ...item, minOrderAmount: val } : item
-                                    )
-                                  )
-                                }}
-                                className="w-full px-2.5 py-2 rounded-lg border border-border bg-background text-xs"
-                              />
-                            )}
-                          </div>
-
-                          <div className="md:col-span-2 flex items-center justify-between md:justify-end gap-2">
-                            <label className="inline-flex items-center gap-1.5 text-xs font-bold cursor-pointer">
-                              <input
-                                type="checkbox"
-                                checked={rule.isActive !== false}
-                                onChange={(e) => {
-                                  const checked = e.target.checked
-                                  setCardDiscounts((prev) =>
-                                    prev.map((item, i) => (i === idx ? { ...item, isActive: checked } : item))
-                                  )
-                                }}
-                              />
-                              <span>Active</span>
-                            </label>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setCardDiscounts((prev) => prev.filter((_, i) => i !== idx))
-                              }
-                              className="p-2 rounded-lg text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40"
-                              title="Remove card discount"
-                            >
-                              <FaTrashCan size={13} />
-                            </button>
-                          </div>
-                        </div>
-
-                        {rule.discountType === 'PERCENT' && (
-                          <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
-                            <div className="md:col-span-3">
-                              <label className="block text-[10px] font-bold text-muted-foreground mb-1">
-                                Min Variant Price (₹, optional)
-                              </label>
-                              <input
-                                type="number"
-                                min={0}
-                                placeholder="Any"
-                                value={rule.minOrderAmount ?? ''}
-                                onChange={(e) => {
-                                  const val = e.target.value ? Number(e.target.value) : null
-                                  setCardDiscounts((prev) =>
-                                    prev.map((item, i) =>
-                                      i === idx ? { ...item, minOrderAmount: val } : item
-                                    )
-                                  )
-                                }}
-                                className="w-full px-2.5 py-1.5 rounded-lg border border-border bg-background text-xs"
-                              />
-                            </div>
-                          </div>
-                        )}
-
-                        {minVariantPrice > 0 && Number.isFinite(minVariantPrice) && (
-                          <div className="text-[11px] font-semibold flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-border/60 text-muted-foreground">
-                            <span>
-                              Lowest Variant Price: <strong className="text-foreground">₹{minVariantPrice.toLocaleString('en-IN')}</strong>
-                            </span>
-                            {sampleSavings > 0 ? (
-                              <span className="text-emerald-600 dark:text-emerald-400">
-                                Effective Price: <strong>₹{Math.max(0, minVariantPrice - sampleSavings).toLocaleString('en-IN')}</strong> (Save ₹{sampleSavings.toLocaleString('en-IN')})
-                              </span>
-                            ) : (
-                              <span className="text-amber-600 dark:text-amber-400">
-                                Does not qualify at current min price / value
-                              </span>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    )
-                  })}
-                </div>
-              )}
-            </div>
-
-            {/* Device Protection & Extended Warranty Plans (Onsitego) */}
-            <div className="rounded-2xl border border-border bg-muted/20 p-5 space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div>
-                  <h4 className="text-sm font-black text-foreground flex items-center gap-2">
-                    <FaShieldHalved size={14} className="text-teal-600 dark:text-teal-400" />
-                    <span>Device Protection &amp; Extended Warranty Plans (Onsitego)</span>
-                    {productProtectionPlans.length > 0 && (
-                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-teal-100 text-teal-800 dark:bg-zinc-800 dark:text-zinc-200">
-                        {productProtectionPlans.length} attached
-                      </span>
-                    )}
-                  </h4>
-                  <p className="text-xs text-muted-foreground mt-0.5">
-                    Attach Percentage (%) rates or Fixed ₹ plans per product or override specifically per storage/variant (e.g. 256GB vs 1TB).
-                  </p>
-                </div>
-
-                {protectionPlansCatalog.length > 0 ? (
-                  <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const activePct = protectionPlansCatalog.filter(
-                          (p) => p.isActive && p.defaultPricingType === 'PERCENT'
-                        )
-                        if (activePct.length === 0) {
-                          toast.error('No active Percentage-based plans found in catalog.')
-                          return
-                        }
-                        setProductProtectionPlans((prev) => {
-                          const existingKeys = new Set(
-                            prev.map((r) => `${r.protectionPlanId}::${r.variantId || ''}`)
-                          )
-                          const additions = activePct
-                            .filter((p) => !existingKeys.has(`${p.id}::`))
-                            .map((p) => ({
-                              protectionPlanId: p.id,
-                              variantId: null,
-                              pricingType: p.defaultPricingType,
-                              priceValue: Number(p.defaultPriceValue),
-                              coPayNote: p.coPayInfo || null,
-                              launchOfferBadge: null,
-                              isActive: true,
-                            }))
-                          if (additions.length === 0) {
-                            toast.info('Standard % plans are already attached to this product.')
-                          }
-                          return [...prev, ...additions]
-                        })
-                      }}
-                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-border bg-background hover:bg-muted text-xs font-bold"
-                    >
-                      Apply Active % Plans
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const firstPlan =
-                          protectionPlansCatalog.find((p) => p.isActive) || protectionPlansCatalog[0]
-                        if (!firstPlan) return
-                        setProductProtectionPlans((prev) => [
-                          ...prev,
-                          {
-                            protectionPlanId: firstPlan.id,
-                            variantId: null,
-                            pricingType: firstPlan.defaultPricingType || 'PERCENT',
-                            priceValue: Number(firstPlan.defaultPriceValue) || 8,
-                            coPayNote: firstPlan.coPayInfo || null,
-                            launchOfferBadge: null,
-                            isActive: true,
-                          },
-                        ])
-                      }}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white dark:bg-white dark:hover:bg-zinc-200 dark:text-zinc-950 text-xs font-bold"
-                    >
-                      <FaPlus size={11} /> Add Protection Plan
-                    </button>
-                  </div>
-                ) : (
-                  <Link
-                    href="/admin/protection-plans"
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-border bg-background hover:bg-muted text-xs font-bold shrink-0"
-                  >
-                    <FaPlus size={11} /> Create Protection Plans First
-                  </Link>
-                )}
-              </div>
-
-              {productProtectionPlans.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-border bg-background/60 px-4 py-4 text-xs text-muted-foreground text-center">
-                  No device protection or extended warranty plans attached to this product yet.
-                </div>
-              ) : (
-                <div className="space-y-3">
-                  {productProtectionPlans.map((rule, idx) => {
-                    const matchedPlan = protectionPlansCatalog.find(
-                      (p) => p.id === rule.protectionPlanId
-                    )
-                    const scopedVariant = rule.variantId
-                      ? variants.find((v) => v.id === rule.variantId)
-                      : null
-                    const samplePrice = scopedVariant
-                      ? Number(scopedVariant.sellingPrice) || 0
-                      : variants.length > 0
-                        ? Math.min(
-                            ...variants.map((v) => Number(v.sellingPrice) || 0).filter((p) => p > 0)
-                          )
-                        : 0
-                    const computedAddOn =
-                      samplePrice > 0 || rule.pricingType === 'FLAT'
-                        ? computeProtectionPlanPrice(samplePrice, rule)
-                        : 0
-
-                    return (
-                      <div
-                        key={`${rule.protectionPlanId}-${rule.variantId || 'all'}-${idx}`}
-                        className="rounded-xl border border-border bg-background p-3.5 space-y-3"
-                      >
-                        <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
-                          <div className="md:col-span-4">
-                            <label className="block text-[11px] font-bold text-muted-foreground mb-1">
-                              Protection Plan
-                            </label>
-                            <select
-                              value={rule.protectionPlanId}
-                              onChange={(e) => {
-                                const nextPlanId = e.target.value
-                                const chosen = protectionPlansCatalog.find((p) => p.id === nextPlanId)
-                                setProductProtectionPlans((prev) =>
-                                  prev.map((item, i) =>
-                                    i === idx
-                                      ? {
-                                          ...item,
-                                          protectionPlanId: nextPlanId,
-                                          pricingType: chosen?.defaultPricingType || item.pricingType,
-                                          priceValue: chosen
-                                            ? Number(chosen.defaultPriceValue)
-                                            : item.priceValue,
-                                          coPayNote: chosen?.coPayInfo ?? item.coPayNote,
-                                        }
-                                      : item
-                                  )
-                                )
-                              }}
-                              className="w-full px-3 py-2 rounded-lg border border-border bg-background text-xs font-semibold"
-                            >
-                              {protectionPlansCatalog.map((p) => (
-                                <option key={p.id} value={p.id}>
-                                  {p.name} ({p.tenureLabel})
-                                </option>
-                              ))}
-                            </select>
-                          </div>
-
-                          <div className="md:col-span-3">
-                            <label className="block text-[11px] font-bold text-muted-foreground mb-1">
-                              Applies To Variant
-                            </label>
-                            <select
-                              value={rule.variantId || ''}
-                              onChange={(e) => {
-                                const val = e.target.value || null
-                                setProductProtectionPlans((prev) =>
-                                  prev.map((item, i) => (i === idx ? { ...item, variantId: val } : item))
-                                )
-                              }}
-                              className="w-full px-2.5 py-2 rounded-lg border border-border bg-background text-xs font-semibold"
-                            >
-                              <option value="">All Variants (Product-wide)</option>
-                              {variants.map((v) => (
-                                <option key={v.id} value={v.id}>
-                                  {v.variantName}
-                                  {v.color ? ` · ${v.color}` : ''} (₹{v.sellingPrice})
-                                </option>
-                              ))}
-                            </select>
-                          </div>
-
-                          <div className="md:col-span-2">
-                            <label className="block text-[11px] font-bold text-muted-foreground mb-1">
-                              Pricing Mode
-                            </label>
-                            <select
-                              value={rule.pricingType}
-                              onChange={(e) => {
-                                const nextType = e.target.value as ProtectionPricingType
-                                setProductProtectionPlans((prev) =>
-                                  prev.map((item, i) =>
-                                    i === idx ? { ...item, pricingType: nextType } : item
-                                  )
-                                )
-                              }}
-                              className="w-full px-2.5 py-2 rounded-lg border border-border bg-background text-xs font-semibold"
-                            >
-                              <option value="PERCENT">Percent (%)</option>
-                              <option value="FLAT">Flat ₹</option>
-                            </select>
-                          </div>
-
-                          <div className="md:col-span-2">
-                            <label className="block text-[11px] font-bold text-muted-foreground mb-1">
-                              {rule.pricingType === 'PERCENT' ? 'Rate (%)' : 'Flat Price (₹)'}
-                            </label>
-                            <input
-                              type="number"
-                              step="0.01"
-                              min={0}
-                              value={rule.priceValue}
-                              onChange={(e) => {
-                                const val = Number(e.target.value)
-                                setProductProtectionPlans((prev) =>
-                                  prev.map((item, i) => (i === idx ? { ...item, priceValue: val } : item))
-                                )
-                              }}
-                              className="w-full px-2.5 py-2 rounded-lg border border-border bg-background text-xs font-semibold"
-                            />
-                          </div>
-
-                          <div className="md:col-span-1 flex items-center justify-end gap-1.5">
-                            <input
-                              type="checkbox"
-                              checked={rule.isActive !== false}
-                              title="Active"
-                              onChange={(e) => {
-                                const checked = e.target.checked
-                                setProductProtectionPlans((prev) =>
-                                  prev.map((item, i) => (i === idx ? { ...item, isActive: checked } : item))
-                                )
-                              }}
-                            />
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setProductProtectionPlans((prev) => prev.filter((_, i) => i !== idx))
-                              }
-                              className="p-2 rounded-lg text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40"
-                              title="Remove protection plan"
-                            >
-                              <FaTrashCan size={13} />
-                            </button>
-                          </div>
-                        </div>
-
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                          <div>
-                            <label className="block text-[10px] font-bold text-muted-foreground mb-1">
-                              Co-Pay Override Note (Optional)
-                            </label>
-                            <input
-                              type="text"
-                              value={rule.coPayNote || ''}
-                              onChange={(e) => {
-                                const val = e.target.value
-                                setProductProtectionPlans((prev) =>
-                                  prev.map((item, i) => (i === idx ? { ...item, coPayNote: val } : item))
-                                )
-                              }}
-                              placeholder={matchedPlan?.coPayInfo || 'e.g. Nil / Co-pay ₹8,499'}
-                              className="w-full px-2.5 py-1.5 rounded-lg border border-border bg-background text-xs"
-                            />
-                          </div>
-                          <div>
-                            <label className="block text-[10px] font-bold text-muted-foreground mb-1">
-                              Launch Offer Badge (Optional)
-                            </label>
-                            <input
-                              type="text"
-                              value={rule.launchOfferBadge || ''}
-                              onChange={(e) => {
-                                const val = e.target.value
-                                setProductProtectionPlans((prev) =>
-                                  prev.map((item, i) =>
-                                    i === idx ? { ...item, launchOfferBadge: val } : item
-                                  )
-                                )
-                              }}
-                              placeholder="e.g. Free EW Worth ₹9,999"
-                              className="w-full px-2.5 py-1.5 rounded-lg border border-border bg-background text-xs"
-                            />
-                          </div>
-                        </div>
-
-                        {(computedAddOn > 0 || samplePrice > 0) && (
-                          <div className="text-[11px] font-semibold flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-border/60 text-muted-foreground">
-                            <span>
-                              {scopedVariant
-                                ? `For ${scopedVariant.variantName} (₹${samplePrice.toLocaleString('en-IN')})`
-                                : `Preview at ₹${samplePrice.toLocaleString('en-IN')}`}
-                            </span>
-                            <span className="text-teal-700 dark:text-teal-400">
-                              Customer Add-On Price: <strong>+₹{computedAddOn.toLocaleString('en-IN')}</strong>
-                            </span>
-                          </div>
-                        )}
-                      </div>
-                    )
-                  })}
-                </div>
-              )}
-            </div>
 
             <div className="flex justify-between pt-4">
               <button onClick={() => setCurrentStep(2)} className="border border-border font-bold px-6 py-2 rounded-xl">Back</button>
@@ -4383,17 +3832,53 @@ const uploadFilesParallel = async (
               </label>
             </div>
 
-            <div className="mt-8 flex justify-between">
+            <div className="mt-8 flex flex-wrap items-center justify-between gap-3">
               <button onClick={() => setCurrentStep(4)} className="text-sm font-bold px-4 py-2 border border-border rounded-xl">Back</button>
-              <button 
-                disabled={loading} 
-                onClick={handlePublish} 
-                className="bg-primary text-primary-foreground font-bold px-8 py-2 rounded-xl flex items-center gap-2 hover:bg-primary/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                <FaCircleQuestion size={18} /> {loading ? 'Publishing...' : 'Publish Product'}
-              </button>
+              <div className="flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCurrentStep(6)
+                    setHighestStepReached(Math.max(highestStepReached, 6))
+                  }}
+                  className="border border-border bg-background hover:bg-muted font-bold px-5 py-2.5 rounded-xl text-sm transition-colors"
+                >
+                  Next: Offers &amp; Plans
+                </button>
+                <button 
+                  disabled={loading} 
+                  onClick={handlePublish} 
+                  className="bg-primary text-primary-foreground font-bold px-8 py-2.5 rounded-xl flex items-center gap-2 hover:bg-primary/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  <FaCircleQuestion size={18} /> {loading ? 'Publishing...' : productId ? 'Update Product' : 'Publish Product'}
+                </button>
+              </div>
             </div>
           </div>
+        )}
+
+        {/* Step 6: Card Discounts & Onsitego Protection Plans */}
+        {currentStep === 6 && (
+          <ProductOffersStep
+            isEditing={Boolean(productId)}
+            savingOffersOnly={savingOffersOnly}
+            publishing={loading}
+            bankCards={bankCards}
+            cardDiscounts={cardDiscounts}
+            onChangeCardDiscounts={setCardDiscounts}
+            protectionPlansCatalog={protectionPlansCatalog}
+            productProtectionPlans={productProtectionPlans}
+            onChangeProductProtectionPlans={setProductProtectionPlans}
+            variants={variants.map((v) => ({
+              id: v.id,
+              variantName: v.variantName,
+              color: v.color,
+              sellingPrice: Number(v.sellingPrice) || 0,
+            }))}
+            onBack={() => setCurrentStep(5)}
+            onSaveOffersOnly={productId ? handleSaveOffersOnly : undefined}
+            onPublish={handlePublish}
+          />
         )}
       </div>
     </div>
